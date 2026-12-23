@@ -1,0 +1,1668 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — SupplySync AI (17 Primary Collections)
+// ===============================================================
+//
+// All authorization is derived from Firebase Authentication (`request.auth.uid`)
+// and verified `businessMemberships/${uid}__${businessId}` documents.
+// Client-supplied `users.activeRole` and `users.activeBusinessId` are NEVER
+// treated as proof of authorization.
+//
+// 1. Collection: users
+//    Document ID: Firebase Auth UID ({uid})
+//    Fields:
+//      - uid: string (required, immutable, == doc ID & auth.uid)
+//      - fullName: string (required, 1..120 chars)
+//      - email: string (required, immutable, valid email, <= 254 chars)
+//      - phone: string|null (optional, <= 30 chars)
+//      - activeBusinessId: string|null (optional, <= 128 chars; if non-null must have active membership)
+//      - activeRole: StakeholderRole|null (optional)
+//      - accountStatus: 'active'|'suspended'|'deactivated' (required; create=='active'; self can only deactivate)
+//      - createdAt: timestamp (required, immutable)
+//      - updatedAt: timestamp (required)
+//
+// 2. Collection: businesses
+//    Document ID: Auto-generated or seed ID ({businessId})
+//    Fields:
+//      - businessId: string (required, immutable, == doc ID)
+//      - businessName: string (required, 1..160 chars)
+//      - businessType: CanonicalBusinessType (required)
+//      - address: AddressMap (required)
+//      - contactDetails: ContactDetailsMap (required)
+//      - description: string|null (optional, <= 2000 chars)
+//      - businessStatus: 'active'|'inactive'|'suspended' (required, immutable on client update)
+//      - ownerUserId: string (required, immutable, == auth.uid on create)
+//      - registrationNumber: string|null (optional, <= 80 chars)
+//      - roles: list<StakeholderRole> (required, 1..7 items, immutable on client update)
+//      - certifications: list<string> (optional, <= 30 items)
+//      - roleDetails: RoleSpecificDetails|null (optional map, <= 10 keys)
+//      - createdAt: timestamp (required, immutable)
+//      - updatedAt: timestamp (required)
+//
+// 3. Collection: businessMemberships
+//    Document ID: Deterministic `${userId}__${businessId}` ({membershipId})
+//    Fields:
+//      - membershipId: string (required, immutable, == doc ID & `${userId}__${businessId}`)
+//      - userId: string (required, immutable, <= 128 chars)
+//      - businessId: string (required, immutable, <= 128 chars)
+//      - roles: list<StakeholderRole> (required, 1..7 items)
+//      - permissions: list<Permission> (required, 1..30 items, valid enum values)
+//      - membershipStatus: 'active'|'invited'|'suspended'|'revoked' (required)
+//      - joinedAt: timestamp (required, immutable)
+//      - updatedAt: timestamp (required)
+//
+// 4. Collection: products
+//    Document ID: Auto-generated ({productId})
+//    Fields:
+//      - productId: string (required, immutable, == doc ID)
+//      - businessId: string (required, immutable)
+//      - ownerId: string (required, immutable, == auth.uid on create)
+//      - productName: string (required, 1..200 chars)
+//      - category: string (required, 1..100 chars)
+//      - description: string|null (optional, <= 3000 chars)
+//      - price: number (required, > 0)
+//      - unit: string (required, 1..40 chars)
+//      - availableQuantity: number (required, >= 0)
+//      - reservedQuantity: number (required, >= 0; == 0 on create)
+//      - MOQ: number (required, > 0)
+//      - dispatchTime: number|string (required; number >= 0 or string 1..100 chars)
+//      - listingStatus: 'active'|'paused'|'out_of_stock'|'archived' (required)
+//      - businessName, ownerRole, physicalQuantity, sku, locationCity, locationState,
+//        additionalInfo, specifications, packaging, storageConditions, certifications (optional)
+//      - createdAt: timestamp (required, immutable)
+//      - updatedAt: timestamp (required)
+//
+// 5. Collection: orders
+//    Document ID: Auto-generated ({orderId})
+//    Fields:
+//      - orderId: string (required, immutable, == doc ID)
+//      - orderType: 'quotation_request'|'purchase_request'|'sales_proposal'|'warehouse_transfer' (required, immutable)
+//      - buyerBusinessId, supplierBusinessId: string (required, immutable)
+//      - buyerUserId: string (required, immutable)
+//      - supplierUserId: string|null (optional)
+//      - productId: string (required, immutable)
+//      - productNameSnapshot, productDescriptionSnapshot (frozen once isLocked==true)
+//      - quantity: number (required, > 0; frozen once isLocked==true)
+//      - unit: string (required, 1..40 chars)
+//      - agreedPrice: number|null (optional, > 0; frozen once isLocked==true)
+//      - priceSnapshot: number (required, >= 0; frozen once isLocked==true)
+//      - totalAmount: number|null (optional, >= 0; frozen once isLocked==true)
+//      - buyerBusinessSnapshot, supplierBusinessSnapshot: BusinessSnapshotMap (required; frozen once isLocked==true)
+//      - quotationDetails: map|null (optional)
+//      - orderStatus: CanonicalOrderStatus (required)
+//      - rejectionReason, cancellationReason: string|null (optional, <= 1000 chars)
+//      - orderNumber, sku, dispatchTimeDays, deliveryLocation, requiredDeliveryDate,
+//        expectedBudget, paymentTerms, remarks, sourceWarehouseId, destinationWarehouseId,
+//        transporterBusinessId, transporterName, buyerConfirmed, supplierConfirmed,
+//        isLocked, shipmentId, amendments, confirmedSnapshot (optional workflow fields)
+//      - createdAt: timestamp (required, immutable)
+//      - updatedAt: timestamp (required)
+//      - confirmedAt: timestamp|null (frozen once isLocked==true)
+//      - cancelledAt: timestamp|null
+//
+// 6. Collection: warehouses
+//    Document ID: Auto-generated ({warehouseId})
+//    Fields:
+//      - warehouseId: string (required, immutable, == doc ID)
+//      - businessId: string (required, immutable)
+//      - warehouseName: string (required, 1..160 chars)
+//      - address: AddressMap (required)
+//      - location: LocationMap|null (optional)
+//      - capacity: number|null (optional, >= 0)
+//      - contactDetails: ContactDetailsMap|null (optional)
+//      - warehouseStatus: 'active'|'maintenance'|'inactive' (required)
+//      - operatorName, usedCapacityTonnes, availableCapacityTonnes, storageType,
+//        productCategories, incomingCount, outgoingCount (optional)
+//      - createdAt: timestamp (required, immutable)
+//      - updatedAt: timestamp (required)
+//
+// 7. Collection: inventory
+//    Document ID: Deterministic `${businessId}__${warehouseId}__${productId}` ({inventoryId})
+//    Fields:
+//      - inventoryId: string (required, immutable, == doc ID & `${businessId}__${warehouseId}__${productId}`)
+//      - businessId, warehouseId, productId: string (required, immutable)
+//      - currentQuantity: number (required, >= 0)
+//      - reservedQuantity: number (required, >= 0, <= currentQuantity)
+//      - availableQuantity: number (required, >= 0, == currentQuantity - reservedQuantity)
+//      - unit: string (required, 1..40 chars)
+//      - lastUpdatedAt: timestamp (required)
+//      - productName, sku, category, warehouseName, incomingStock, outgoingStock,
+//        reorderLevel, safetyStock, unitCost, batches (optional)
+//
+// 8. Collection: shipments
+//    Document ID: Auto-generated ({shipmentId})
+//    Fields:
+//      - shipmentId: string (required, immutable, == doc ID)
+//      - orderId, buyerBusinessId, supplierBusinessId: string (required, immutable)
+//      - transporterId, currentResponsibleBusinessId: string|null (optional)
+//      - vehicleType, vehicleNumber: string|null (optional)
+//      - deliveryCharges: number|null (optional, >= 0)
+//      - pickupLocation, destinationLocation: LocationMap (required)
+//      - estimatedDeliveryTime: timestamp|string|null (optional)
+//      - currentStatus: CanonicalShipmentStatus (required)
+//      - shipmentCode, orderNumber, productName, quantity, unit, batchNumber,
+//        sourceName, destinationName, currentLocationLabel, latestUpdate,
+//        assignedTransporterName, driverName, progressPercent, distanceKm,
+//        invoice, waypoints, stages, disputeIds (optional)
+//      - createdAt: timestamp (required, immutable)
+//      - updatedAt: timestamp (required)
+//
+// 9. Collection: shipmentEvents (STRICTLY APPEND-ONLY)
+//    Document ID: Auto-generated ({eventId})
+//    Fields:
+//      - eventId, shipmentId, orderId: string (required)
+//      - eventType: ShipmentEventType (required)
+//      - fromLocation, toLocation: LocationMap|null (optional)
+//      - fromBusinessId, toBusinessId: string|null (optional)
+//      - responsibleUserId: string (required, == auth.uid on create)
+//      - responsibleBusinessId: string (required, active member of caller & party to shipment)
+//      - quantity: number|null (optional, >= 0)
+//      - eventStatus: 'completed'|'in_progress'|'delayed'|'flagged'|'rejected' (required)
+//      - evidenceReferences: list<EvidenceReference> (required, <= 20 items)
+//      - notes: string|null (optional, <= 2000 chars)
+//      - stageKey: string|null (optional, <= 120 chars)
+//      - createdAt: timestamp (required)
+//
+// 10. Collection: transporters
+//     Document ID: Auto-generated ({transporterId})
+//     Fields:
+//       - transporterId: string (required, immutable, == doc ID)
+//       - businessId: string (required, immutable)
+//       - transporterName: string (required, 1..160 chars)
+//       - contactDetails: ContactDetailsMap (required)
+//       - vehicleInformation: list<Vehicle> (required, <= 200 items)
+//       - transporterStatus: 'active'|'inactive'|'suspended' (required)
+//       - headquartersCity, state, serviceAreas, description, completedTripsCount (optional)
+//       - createdAt: timestamp (required, immutable)
+//       - updatedAt: timestamp (required)
+//
+// 11. Collection: notifications
+//     Document ID: Auto-generated or deterministic dedup key ({notificationId})
+//     Fields:
+//       - notificationId, recipientUserId, recipientBusinessId: string (required)
+//       - senderUserId, senderBusinessId: string|null (optional)
+//       - notificationType, title, message, relatedCollection, relatedDocumentId: string (required)
+//       - isRead: bool (required; false on create; ONLY mutable field on update by recipient)
+//       - severity: 'info'|'success'|'warning'|'error' (optional)
+//       - dedupKey: string|null (optional, <= 140 chars)
+//       - createdAt: timestamp (required, immutable)
+//
+// 12. Collection: disputes
+//     Document ID: Auto-generated ({disputeId})
+//     Fields:
+//       - disputeId, orderId, shipmentId: string (required, immutable)
+//       - initiatedByUserId: string (required, immutable, == auth.uid on create)
+//       - initiatedByBusinessId, targetBusinessId: string (required, immutable)
+//       - disputeType: string (required, 1..80 chars)
+//       - description: string (required, 1..3000 chars)
+//       - evidenceDescription: string|null (optional, <= 2000 chars)
+//       - externalEvidenceUrl: string|null (optional, http(s) URL <= 2048 chars)
+//       - expectedQuantity: number|null (optional, immutable, >= 0)
+//       - actualQuantity: number|null (optional, >= 0)
+//       - originalDispatchQuantity: number|null (optional, immutable, >= 0)
+//       - originalInvoiceQuantity: number|null (optional, immutable, >= 0)
+//       - evidenceReferences: list<EvidenceReference> (required, <= 20 items)
+//       - disputeStatus: 'open'|'under_review'|'resolved'|'rejected' (required; create=='open')
+//       - resolutionDetails: map|null (optional; null on create)
+//       - unit, stageId (optional)
+//       - createdAt: timestamp (required, immutable)
+//       - updatedAt: timestamp (required)
+//
+// 13. Collection: auditLogs (STRICTLY APPEND-ONLY)
+//     Document ID: Auto-generated ({logId})
+//     Fields:
+//       - logId: string (required, == doc ID)
+//       - actorUserId: string (required, == auth.uid on create)
+//       - actorBusinessId: string (required, active member of caller)
+//       - action, relatedCollection, relatedDocumentId: string (required)
+//       - previousValues, newValues: map|null (optional, <= 50 keys)
+//       - createdAt: timestamp (required)
+//
+// 14. Collection: aiRecommendations
+//     Document ID: Auto-generated or seed ID ({recommendationId})
+//     Writes (create) are exclusively performed by the Python FastAPI backend
+//     via Firebase Admin SDK (or privileged seed script). Clients with 'ai:action'
+//     may only update `recommendationStatus` and `updatedAt`.
+//
+// 15. Collection: agentRuns (PS-05 Autonomous Control Tower)
+//     Document ID: Auto-generated or backend run ID ({runId})
+//     Fields (key authorization fields):
+//       - businessId: string (required, FK -> businesses.businessId)
+//     Created and updated exclusively by the Python FastAPI backend via
+//     Firebase Admin SDK. Readable only by active members of `businessId`.
+//
+// 16. Collection: kpiSnapshots (PS-05 Autonomous Control Tower)
+//     Document ID: Auto-generated or deterministic snapshot ID ({snapshotId})
+//     Fields (key authorization fields):
+//       - businessId: string (required, FK -> businesses.businessId)
+//     Created and updated exclusively by the Python FastAPI backend via
+//     Firebase Admin SDK. Readable only by active members of `businessId`.
+//
+// 17. Collection: disruptionScenarios (PS-05 Autonomous Control Tower)
+//     Document ID: Auto-generated or preset ID ({scenarioId})
+//     Fields (key authorization fields):
+//       - businessId: string|null (optional; omitted/null for global preset
+//         scenarios, or FK -> businesses.businessId for business-scoped scenarios)
+//       - isGlobal: bool (optional; true for global preset scenarios with no
+//         tenant-private data)
+//     Created and updated exclusively by the Python FastAPI backend via
+//     Firebase Admin SDK. Global presets are readable by any authenticated
+//     user; business-scoped scenarios are readable only by active members of
+//     `businessId`.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Core Auth & Utility Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || data[field] == null || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isOptionalHttpUrl(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string &&
+          (data[field] == '' ||
+            (data[field].size() <= maxLen &&
+              data[field].matches('^https?://.+'))));
+    }
+
+    function isOptionalNonNegativeNumber(data, field) {
+      return !(field in data) || data[field] == null || (data[field] is number && data[field] >= 0);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() >= 10 &&
+        dateStr.size() <= 64 &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}.*");
+    }
+
+    function isValidList(list, maxSize) {
+      return list is list && list.size() <= maxSize;
+    }
+
+    function isValidMap(mapData, allowedKeys) {
+      return mapData is map && mapData.keys().hasOnly(allowedKeys);
+    }
+
+    function isTimestampOrNull(data, field) {
+      return !(field in data) || data[field] == null || data[field] is timestamp;
+    }
+
+    // ===============================================================
+    // Membership & RBAC Helpers (NEVER trust users.activeRole / activeBusinessId)
+    // ===============================================================
+
+    function membershipPath(userId, businessId) {
+      return /databases/$(database)/documents/businessMemberships/$(userId + '__' + businessId);
+    }
+
+    function hasActiveMembership(businessId) {
+      return isAuthenticated() &&
+        businessId is string &&
+        businessId.size() > 0 &&
+        businessId.size() <= 128 &&
+        exists(membershipPath(request.auth.uid, businessId)) &&
+        get(membershipPath(request.auth.uid, businessId)).data.membershipStatus == 'active';
+    }
+
+    function hasBusinessPermission(businessId, permission) {
+      return hasActiveMembership(businessId) &&
+        permission in get(membershipPath(request.auth.uid, businessId)).data.permissions;
+    }
+
+    function isBusinessOwner(businessId) {
+      return isAuthenticated() &&
+        businessId is string &&
+        businessId.size() > 0 &&
+        businessId.size() <= 128 &&
+        exists(/databases/$(database)/documents/businesses/$(businessId)) &&
+        get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerUserId == request.auth.uid;
+    }
+
+    function isShipmentParty(shipment) {
+      return hasActiveMembership(shipment.buyerBusinessId) ||
+        hasActiveMembership(shipment.supplierBusinessId) ||
+        (('currentResponsibleBusinessId' in shipment) &&
+          shipment.currentResponsibleBusinessId != null &&
+          hasActiveMembership(shipment.currentResponsibleBusinessId));
+    }
+
+    // ===============================================================
+    // Enum & Shared Nested Map Validators
+    // ===============================================================
+
+    function allowedRoles() {
+      return [
+        'buyer',
+        'supplier',
+        'manufacturer',
+        'transporter',
+        'warehouse_operator',
+        'wholesaler',
+        'retailer'
+      ];
+    }
+
+    function allowedPermissions() {
+      return [
+        'business:read',
+        'business:update',
+        'members:manage',
+        'products:create',
+        'products:read',
+        'products:update',
+        'products:delete',
+        'orders:create',
+        'orders:read',
+        'orders:respond',
+        'orders:confirm',
+        'orders:cancel',
+        'inventory:read',
+        'inventory:write',
+        'warehouses:read',
+        'warehouses:manage',
+        'shipments:create',
+        'shipments:read',
+        'shipments:update',
+        'shipments:dispatch',
+        'shipments:receive',
+        'transporters:manage',
+        'disputes:create',
+        'disputes:read',
+        'disputes:resolve',
+        'notifications:read',
+        'notifications:write',
+        'ai:read',
+        'ai:action',
+        'audit:read'
+      ];
+    }
+
+    function allowedBusinessTypes() {
+      return [
+        'Buyer',
+        'Supplier',
+        'Manufacturer',
+        'Transporter',
+        'Warehouse Operator',
+        'Wholesaler',
+        'Retailer',
+        'Raw Material Supplier',
+        'Assembler'
+      ];
+    }
+
+    function allowedOrderStatuses() {
+      return [
+        'request_submitted',
+        'pending_response',
+        'quotation_responded',
+        'negotiation',
+        'accepted',
+        'rejected',
+        'cancelled',
+        'confirmed',
+        'preparing_for_dispatch',
+        'dispatched',
+        'in_transit',
+        'arrived_at_warehouse',
+        'verification_pending',
+        'delivered',
+        'completed',
+        'disputed'
+      ];
+    }
+
+    function allowedShipmentStatuses() {
+      return [
+        'preparing',
+        'assigned',
+        'picked_up',
+        'dispatched',
+        'in_transit',
+        'at_warehouse',
+        'verification_pending',
+        'delayed',
+        'delivered',
+        'completed',
+        'disputed',
+        'cancelled'
+      ];
+    }
+
+    function allowedShipmentEventTypes() {
+      return [
+        'order_confirmed',
+        'shipment_created',
+        'transporter_assigned',
+        'transporter_accepted',
+        'transporter_rejected',
+        'pickup_recorded',
+        'dispatch_recorded',
+        'in_transit_update',
+        'warehouse_received',
+        'handover_recorded',
+        'final_delivery',
+        'buyer_receipt_confirmed',
+        'quantity_mismatch_detected',
+        'dispute_raised'
+      ];
+    }
+
+    function isValidAddress(addr) {
+      return isValidMap(addr, ['street', 'city', 'state', 'country', 'postalCode']) &&
+        addr.keys().hasAll(['street', 'city', 'state', 'country', 'postalCode']) &&
+        isValidString(addr.street, 0, 300) &&
+        isValidString(addr.city, 1, 100) &&
+        isValidString(addr.state, 1, 100) &&
+        isValidString(addr.country, 1, 100) &&
+        isValidString(addr.postalCode, 1, 20);
+    }
+
+    function isValidContactDetails(c) {
+      return isValidMap(c, ['phone', 'email', 'contactPerson', 'operatingHours']) &&
+        c.keys().hasAll(['phone', 'email', 'contactPerson']) &&
+        isValidString(c.phone, 3, 30) &&
+        isValidEmail(c.email) &&
+        isValidString(c.contactPerson, 1, 120) &&
+        isOptionalString(c, 'operatingHours', 0, 120);
+    }
+
+    function isValidLocation(loc) {
+      return isValidMap(loc, ['label', 'address', 'city', 'state', 'country', 'latitude', 'longitude']) &&
+        loc.keys().hasAll(['label', 'city', 'state']) &&
+        isValidString(loc.label, 1, 200) &&
+        isOptionalString(loc, 'address', 0, 300) &&
+        isValidString(loc.city, 1, 100) &&
+        isValidString(loc.state, 1, 100) &&
+        isOptionalString(loc, 'country', 0, 100) &&
+        (!('latitude' in loc) || loc.latitude == null || (loc.latitude is number && loc.latitude >= -90 && loc.latitude <= 90)) &&
+        (!('longitude' in loc) || loc.longitude == null || (loc.longitude is number && loc.longitude >= -180 && loc.longitude <= 180));
+    }
+
+    function isValidBusinessSnapshot(snap) {
+      return isValidMap(snap, [
+          'businessId', 'businessName', 'businessType', 'city', 'state',
+          'phone', 'email', 'contactPerson'
+        ]) &&
+        snap.keys().hasAll([
+          'businessId', 'businessName', 'businessType', 'city', 'state',
+          'phone', 'email', 'contactPerson'
+        ]) &&
+        isValidString(snap.businessId, 1, 128) &&
+        isValidString(snap.businessName, 1, 160) &&
+        isValidString(snap.businessType, 1, 60) &&
+        isValidString(snap.city, 1, 100) &&
+        isValidString(snap.state, 1, 100) &&
+        isValidString(snap.phone, 1, 30) &&
+        isValidEmail(snap.email) &&
+        isValidString(snap.contactPerson, 1, 120);
+    }
+
+    function isValidRoleDetails(details) {
+      return details == null || (
+        isValidMap(details, [
+          'suppliedCategories', 'productionCapacity', 'vehicleTypes', 'fleetSize',
+          'serviceAreas', 'baseRatePerKm', 'warehouseName', 'storageCapacitySqFt',
+          'storageCapacityTonnes', 'storageTypes'
+        ]) &&
+        isOptionalString(details, 'productionCapacity', 0, 200) &&
+        isOptionalString(details, 'warehouseName', 0, 160) &&
+        isOptionalNonNegativeNumber(details, 'fleetSize') &&
+        isOptionalNonNegativeNumber(details, 'baseRatePerKm') &&
+        isOptionalNonNegativeNumber(details, 'storageCapacitySqFt') &&
+        isOptionalNonNegativeNumber(details, 'storageCapacityTonnes') &&
+        (!('suppliedCategories' in details) || isValidList(details.suppliedCategories, 30)) &&
+        (!('vehicleTypes' in details) || isValidList(details.vehicleTypes, 20)) &&
+        (!('serviceAreas' in details) || isValidList(details.serviceAreas, 50)) &&
+        (!('storageTypes' in details) || isValidList(details.storageTypes, 20))
+      );
+    }
+
+    // ===============================================================
+    // Domain Validators (invoked on BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data, uid) {
+      return hasRequiredFields([
+          'uid', 'fullName', 'email', 'accountStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'uid', 'fullName', 'email', 'phone', 'activeBusinessId',
+          'activeRole', 'accountStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == uid &&
+        isValidString(data.fullName, 1, 120) &&
+        isValidEmail(data.email) &&
+        isOptionalString(data, 'phone', 0, 30) &&
+        isOptionalString(data, 'activeBusinessId', 1, 128) &&
+        (!('activeRole' in data) || data.activeRole == null || data.activeRole in allowedRoles()) &&
+        data.accountStatus in ['active', 'suspended', 'deactivated'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBusiness(data, businessId) {
+      return hasRequiredFields([
+          'businessId', 'businessName', 'businessType', 'address', 'contactDetails',
+          'businessStatus', 'ownerUserId', 'roles', 'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'businessId', 'businessName', 'businessType', 'address', 'contactDetails',
+          'description', 'businessStatus', 'ownerUserId', 'registrationNumber',
+          'roles', 'certifications', 'roleDetails', 'createdAt', 'updatedAt'
+        ]) &&
+        data.businessId == businessId &&
+        isValidString(data.businessName, 1, 160) &&
+        data.businessType in allowedBusinessTypes() &&
+        isValidAddress(data.address) &&
+        isValidContactDetails(data.contactDetails) &&
+        isOptionalString(data, 'description', 0, 2000) &&
+        data.businessStatus in ['active', 'inactive', 'suspended'] &&
+        isValidString(data.ownerUserId, 1, 128) &&
+        isOptionalString(data, 'registrationNumber', 0, 80) &&
+        data.roles is list && data.roles.size() >= 1 && data.roles.size() <= 7 &&
+        data.roles.hasOnly(allowedRoles()) &&
+        (!('certifications' in data) || isValidList(data.certifications, 30)) &&
+        (!('roleDetails' in data) || isValidRoleDetails(data.roleDetails)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMembership(data, membershipId) {
+      return hasRequiredFields([
+          'membershipId', 'userId', 'businessId', 'roles', 'permissions',
+          'membershipStatus', 'joinedAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'membershipId', 'userId', 'businessId', 'roles', 'permissions',
+          'membershipStatus', 'joinedAt', 'updatedAt'
+        ]) &&
+        isValidString(data.userId, 1, 128) &&
+        isValidString(data.businessId, 1, 128) &&
+        data.membershipId == membershipId &&
+        membershipId == data.userId + '__' + data.businessId &&
+        data.roles is list && data.roles.size() >= 1 && data.roles.size() <= 7 &&
+        data.roles.hasOnly(allowedRoles()) &&
+        data.permissions is list && data.permissions.size() >= 1 && data.permissions.size() <= 30 &&
+        data.permissions.hasOnly(allowedPermissions()) &&
+        data.membershipStatus in ['active', 'invited', 'suspended', 'revoked'] &&
+        data.joinedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data, productId) {
+      return hasRequiredFields([
+          'productId', 'businessId', 'ownerId', 'productName', 'category',
+          'price', 'unit', 'availableQuantity', 'reservedQuantity', 'MOQ',
+          'dispatchTime', 'listingStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'productId', 'businessId', 'ownerId', 'productName', 'category',
+          'description', 'price', 'unit', 'availableQuantity', 'reservedQuantity',
+          'MOQ', 'dispatchTime', 'listingStatus', 'businessName', 'ownerRole',
+          'physicalQuantity', 'sku', 'locationCity', 'locationState',
+          'additionalInfo', 'specifications', 'packaging', 'storageConditions',
+          'certifications', 'createdAt', 'updatedAt'
+        ]) &&
+        data.productId == productId &&
+        isValidString(data.businessId, 1, 128) &&
+        isValidString(data.ownerId, 1, 128) &&
+        isValidString(data.productName, 1, 200) &&
+        isValidString(data.category, 1, 100) &&
+        isOptionalString(data, 'description', 0, 3000) &&
+        data.price is number && data.price > 0 && data.price <= 1000000000 &&
+        isValidString(data.unit, 1, 40) &&
+        data.availableQuantity is number && data.availableQuantity >= 0 &&
+        data.reservedQuantity is number && data.reservedQuantity >= 0 &&
+        data.MOQ is number && data.MOQ > 0 &&
+        (
+          (data.dispatchTime is number && data.dispatchTime >= 0 && data.dispatchTime <= 3650) ||
+          isValidString(data.dispatchTime, 1, 100)
+        ) &&
+        data.listingStatus in ['active', 'paused', 'out_of_stock', 'archived'] &&
+        isOptionalString(data, 'businessName', 0, 160) &&
+        (!('ownerRole' in data) || data.ownerRole == null || data.ownerRole in allowedRoles()) &&
+        isOptionalNonNegativeNumber(data, 'physicalQuantity') &&
+        isOptionalString(data, 'sku', 0, 80) &&
+        isOptionalString(data, 'locationCity', 0, 100) &&
+        isOptionalString(data, 'locationState', 0, 100) &&
+        isOptionalString(data, 'additionalInfo', 0, 2000) &&
+        isOptionalString(data, 'specifications', 0, 2000) &&
+        isOptionalString(data, 'packaging', 0, 500) &&
+        isOptionalString(data, 'storageConditions', 0, 500) &&
+        isOptionalString(data, 'certifications', 0, 500) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidQuotationDetails(qd) {
+      return qd == null || (
+        isValidMap(qd, [
+          'latestQuotationId', 'quotations', 'paymentTerms', 'validUntil',
+          'transportCharge', 'dispatchTimeDays', 'notes'
+        ]) &&
+        isOptionalString(qd, 'latestQuotationId', 0, 128) &&
+        (!('quotations' in qd) || isValidList(qd.quotations, 50)) &&
+        isOptionalString(qd, 'paymentTerms', 0, 200) &&
+        isOptionalString(qd, 'validUntil', 0, 64) &&
+        isOptionalNonNegativeNumber(qd, 'transportCharge') &&
+        isOptionalNonNegativeNumber(qd, 'dispatchTimeDays') &&
+        isOptionalString(qd, 'notes', 0, 2000)
+      );
+    }
+
+    function isValidConfirmedSnapshot(snap) {
+      return snap == null || (
+        isValidMap(snap, [
+          'confirmedAt', 'productName', 'quantity', 'unit', 'unitPrice',
+          'totalPrice', 'dispatchTimeDays', 'deliveryLocation',
+          'paymentTerms', 'deliveryDate'
+        ]) &&
+        snap.keys().hasAll([
+          'confirmedAt', 'productName', 'quantity', 'unit', 'unitPrice',
+          'totalPrice', 'dispatchTimeDays', 'deliveryLocation',
+          'paymentTerms', 'deliveryDate'
+        ]) &&
+        isValidString(snap.confirmedAt, 1, 64) &&
+        isValidString(snap.productName, 1, 200) &&
+        snap.quantity is number && snap.quantity > 0 &&
+        isValidString(snap.unit, 1, 40) &&
+        snap.unitPrice is number && snap.unitPrice >= 0 &&
+        snap.totalPrice is number && snap.totalPrice >= 0 &&
+        snap.dispatchTimeDays is number && snap.dispatchTimeDays >= 0 &&
+        isValidString(snap.deliveryLocation, 0, 300) &&
+        isValidString(snap.paymentTerms, 0, 200) &&
+        isValidString(snap.deliveryDate, 0, 64)
+      );
+    }
+
+    function isValidOrder(data, orderId) {
+      return hasRequiredFields([
+          'orderId', 'orderType', 'buyerBusinessId', 'supplierBusinessId',
+          'buyerUserId', 'productId', 'productNameSnapshot', 'quantity', 'unit',
+          'priceSnapshot', 'buyerBusinessSnapshot', 'supplierBusinessSnapshot',
+          'orderStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'orderId', 'orderNumber', 'orderType', 'buyerBusinessId',
+          'supplierBusinessId', 'buyerUserId', 'supplierUserId', 'productId',
+          'productNameSnapshot', 'productDescriptionSnapshot', 'quantity', 'unit',
+          'agreedPrice', 'priceSnapshot', 'totalAmount', 'buyerBusinessSnapshot',
+          'supplierBusinessSnapshot', 'quotationDetails', 'orderStatus',
+          'rejectionReason', 'cancellationReason', 'sku', 'dispatchTimeDays',
+          'deliveryLocation', 'requiredDeliveryDate', 'expectedBudget',
+          'paymentTerms', 'remarks', 'sourceWarehouseId', 'destinationWarehouseId',
+          'transporterBusinessId', 'transporterName', 'buyerConfirmed',
+          'supplierConfirmed', 'isLocked', 'shipmentId', 'amendments',
+          'confirmedSnapshot', 'createdAt', 'updatedAt', 'confirmedAt', 'cancelledAt'
+        ]) &&
+        data.orderId == orderId &&
+        isOptionalString(data, 'orderNumber', 0, 80) &&
+        data.orderType in ['quotation_request', 'purchase_request', 'sales_proposal', 'warehouse_transfer'] &&
+        isValidString(data.buyerBusinessId, 1, 128) &&
+        isValidString(data.supplierBusinessId, 1, 128) &&
+        isValidString(data.buyerUserId, 1, 128) &&
+        isOptionalString(data, 'supplierUserId', 1, 128) &&
+        isValidString(data.productId, 1, 128) &&
+        isValidString(data.productNameSnapshot, 1, 200) &&
+        isOptionalString(data, 'productDescriptionSnapshot', 0, 3000) &&
+        data.quantity is number && data.quantity > 0 &&
+        isValidString(data.unit, 1, 40) &&
+        isOptionalNonNegativeNumber(data, 'agreedPrice') &&
+        data.priceSnapshot is number && data.priceSnapshot >= 0 &&
+        isOptionalNonNegativeNumber(data, 'totalAmount') &&
+        isValidBusinessSnapshot(data.buyerBusinessSnapshot) &&
+        isValidBusinessSnapshot(data.supplierBusinessSnapshot) &&
+        (!('quotationDetails' in data) || isValidQuotationDetails(data.quotationDetails)) &&
+        data.orderStatus in allowedOrderStatuses() &&
+        isOptionalString(data, 'rejectionReason', 0, 1000) &&
+        isOptionalString(data, 'cancellationReason', 0, 1000) &&
+        isOptionalString(data, 'sku', 0, 80) &&
+        isOptionalNonNegativeNumber(data, 'dispatchTimeDays') &&
+        isOptionalString(data, 'deliveryLocation', 0, 300) &&
+        isOptionalString(data, 'requiredDeliveryDate', 0, 64) &&
+        isOptionalNonNegativeNumber(data, 'expectedBudget') &&
+        isOptionalString(data, 'paymentTerms', 0, 200) &&
+        isOptionalString(data, 'remarks', 0, 2000) &&
+        isOptionalString(data, 'sourceWarehouseId', 1, 128) &&
+        isOptionalString(data, 'destinationWarehouseId', 1, 128) &&
+        isOptionalString(data, 'transporterBusinessId', 1, 128) &&
+        isOptionalString(data, 'transporterName', 0, 160) &&
+        (!('buyerConfirmed' in data) || data.buyerConfirmed is bool) &&
+        (!('supplierConfirmed' in data) || data.supplierConfirmed is bool) &&
+        (!('isLocked' in data) || data.isLocked is bool) &&
+        isOptionalString(data, 'shipmentId', 1, 128) &&
+        (!('amendments' in data) || isValidList(data.amendments, 50)) &&
+        (!('confirmedSnapshot' in data) || isValidConfirmedSnapshot(data.confirmedSnapshot)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isTimestampOrNull(data, 'confirmedAt') &&
+        isTimestampOrNull(data, 'cancelledAt');
+    }
+
+    function isValidWarehouse(data, warehouseId) {
+      return hasRequiredFields([
+          'warehouseId', 'businessId', 'warehouseName', 'address',
+          'warehouseStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'warehouseId', 'businessId', 'warehouseName', 'address', 'location',
+          'capacity', 'contactDetails', 'warehouseStatus', 'operatorName',
+          'usedCapacityTonnes', 'availableCapacityTonnes', 'storageType',
+          'productCategories', 'incomingCount', 'outgoingCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.warehouseId == warehouseId &&
+        isValidString(data.businessId, 1, 128) &&
+        isValidString(data.warehouseName, 1, 160) &&
+        isValidAddress(data.address) &&
+        (!('location' in data) || data.location == null || isValidLocation(data.location)) &&
+        isOptionalNonNegativeNumber(data, 'capacity') &&
+        (!('contactDetails' in data) || data.contactDetails == null || isValidContactDetails(data.contactDetails)) &&
+        data.warehouseStatus in ['active', 'maintenance', 'inactive'] &&
+        isOptionalString(data, 'operatorName', 0, 160) &&
+        isOptionalNonNegativeNumber(data, 'usedCapacityTonnes') &&
+        isOptionalNonNegativeNumber(data, 'availableCapacityTonnes') &&
+        (!('storageType' in data) || data.storageType in ['Ambient', 'Temperature Controlled', 'Cold Storage', 'Dry Bulk', 'Bonded']) &&
+        (!('productCategories' in data) || isValidList(data.productCategories, 20)) &&
+        isOptionalNonNegativeNumber(data, 'incomingCount') &&
+        isOptionalNonNegativeNumber(data, 'outgoingCount') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInventory(data, inventoryId) {
+      return hasRequiredFields([
+          'inventoryId', 'businessId', 'warehouseId', 'productId',
+          'currentQuantity', 'reservedQuantity', 'availableQuantity',
+          'unit', 'lastUpdatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'inventoryId', 'businessId', 'warehouseId', 'productId',
+          'currentQuantity', 'reservedQuantity', 'availableQuantity',
+          'unit', 'lastUpdatedAt', 'productName', 'sku', 'category',
+          'warehouseName', 'incomingStock', 'outgoingStock', 'reorderLevel',
+          'safetyStock', 'unitCost', 'batches'
+        ]) &&
+        isValidString(data.businessId, 1, 128) &&
+        isValidString(data.warehouseId, 1, 128) &&
+        isValidString(data.productId, 1, 128) &&
+        data.inventoryId == inventoryId &&
+        inventoryId == data.businessId + '__' + data.warehouseId + '__' + data.productId &&
+        data.currentQuantity is number && data.currentQuantity >= 0 &&
+        data.reservedQuantity is number && data.reservedQuantity >= 0 &&
+        data.availableQuantity is number && data.availableQuantity >= 0 &&
+        data.reservedQuantity <= data.currentQuantity &&
+        math.abs(data.availableQuantity - (data.currentQuantity - data.reservedQuantity)) < 0.0001 &&
+        isValidString(data.unit, 1, 40) &&
+        isOptionalString(data, 'productName', 0, 200) &&
+        isOptionalString(data, 'sku', 0, 80) &&
+        isOptionalString(data, 'category', 0, 100) &&
+        isOptionalString(data, 'warehouseName', 0, 160) &&
+        isOptionalNonNegativeNumber(data, 'incomingStock') &&
+        isOptionalNonNegativeNumber(data, 'outgoingStock') &&
+        isOptionalNonNegativeNumber(data, 'reorderLevel') &&
+        isOptionalNonNegativeNumber(data, 'safetyStock') &&
+        isOptionalNonNegativeNumber(data, 'unitCost') &&
+        (!('batches' in data) || isValidList(data.batches, 200)) &&
+        data.lastUpdatedAt is timestamp;
+    }
+
+    function isValidShipmentInvoice(inv) {
+      return inv == null || (
+        isValidMap(inv, [
+          'id', 'invoiceNumber', 'shipmentId', 'orderId', 'imageUri',
+          'externalInvoiceUrl', 'isUploadedFile', 'capturedAt', 'capturedBy',
+          'isDemoOcr', 'extractedProductName', 'extractedQuantity',
+          'extractedUnit', 'extractedPackageCount', 'extractedBatchNumber',
+          'extractedAmount'
+        ]) &&
+        inv.keys().hasAll([
+          'id', 'invoiceNumber', 'shipmentId', 'orderId', 'capturedAt',
+          'capturedBy', 'isDemoOcr', 'extractedProductName', 'extractedQuantity',
+          'extractedUnit', 'extractedPackageCount', 'extractedBatchNumber',
+          'extractedAmount'
+        ]) &&
+        isValidString(inv.id, 1, 128) &&
+        isValidString(inv.invoiceNumber, 1, 120) &&
+        isValidString(inv.shipmentId, 1, 128) &&
+        isValidString(inv.orderId, 1, 128) &&
+        isOptionalString(inv, 'imageUri', 0, 2048) &&
+        isOptionalHttpUrl(inv, 'externalInvoiceUrl', 2048) &&
+        (!('isUploadedFile' in inv) || (inv.isUploadedFile is bool && inv.isUploadedFile == false)) &&
+        isValidString(inv.capturedAt, 1, 64) &&
+        isValidString(inv.capturedBy, 1, 128) &&
+        inv.isDemoOcr is bool &&
+        isValidString(inv.extractedProductName, 0, 200) &&
+        inv.extractedQuantity is number && inv.extractedQuantity >= 0 &&
+        isValidString(inv.extractedUnit, 1, 40) &&
+        inv.extractedPackageCount is number && inv.extractedPackageCount >= 0 &&
+        isValidString(inv.extractedBatchNumber, 0, 120) &&
+        inv.extractedAmount is number && inv.extractedAmount >= 0
+      );
+    }
+
+    function isValidShipment(data, shipmentId) {
+      return hasRequiredFields([
+          'shipmentId', 'orderId', 'buyerBusinessId', 'supplierBusinessId',
+          'pickupLocation', 'destinationLocation', 'currentStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'shipmentId', 'shipmentCode', 'orderId', 'orderNumber',
+          'buyerBusinessId', 'supplierBusinessId', 'transporterId',
+          'currentResponsibleBusinessId', 'vehicleType', 'vehicleNumber',
+          'deliveryCharges', 'pickupLocation', 'destinationLocation',
+          'estimatedDeliveryTime', 'currentStatus', 'productName', 'quantity',
+          'unit', 'batchNumber', 'sourceName', 'destinationName',
+          'currentLocationLabel', 'latestUpdate', 'assignedTransporterName',
+          'driverName', 'progressPercent', 'distanceKm', 'invoice',
+          'waypoints', 'stages', 'disputeIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.shipmentId == shipmentId &&
+        isOptionalString(data, 'shipmentCode', 0, 80) &&
+        isValidString(data.orderId, 1, 128) &&
+        isOptionalString(data, 'orderNumber', 0, 80) &&
+        isValidString(data.buyerBusinessId, 1, 128) &&
+        isValidString(data.supplierBusinessId, 1, 128) &&
+        isOptionalString(data, 'transporterId', 1, 128) &&
+        isOptionalString(data, 'currentResponsibleBusinessId', 1, 128) &&
+        isOptionalString(data, 'vehicleType', 0, 80) &&
+        isOptionalString(data, 'vehicleNumber', 0, 60) &&
+        isOptionalNonNegativeNumber(data, 'deliveryCharges') &&
+        isValidLocation(data.pickupLocation) &&
+        isValidLocation(data.destinationLocation) &&
+        (
+          !('estimatedDeliveryTime' in data) ||
+          data.estimatedDeliveryTime == null ||
+          data.estimatedDeliveryTime is timestamp ||
+          isValidDateString(data.estimatedDeliveryTime)
+        ) &&
+        data.currentStatus in allowedShipmentStatuses() &&
+        isOptionalString(data, 'productName', 0, 200) &&
+        isOptionalNonNegativeNumber(data, 'quantity') &&
+        isOptionalString(data, 'unit', 0, 40) &&
+        isOptionalString(data, 'batchNumber', 0, 120) &&
+        isOptionalString(data, 'sourceName', 0, 160) &&
+        isOptionalString(data, 'destinationName', 0, 160) &&
+        isOptionalString(data, 'currentLocationLabel', 0, 200) &&
+        isOptionalString(data, 'latestUpdate', 0, 1000) &&
+        isOptionalString(data, 'assignedTransporterName', 0, 160) &&
+        isOptionalString(data, 'driverName', 0, 120) &&
+        (!('progressPercent' in data) || (data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100)) &&
+        isOptionalNonNegativeNumber(data, 'distanceKm') &&
+        (!('invoice' in data) || isValidShipmentInvoice(data.invoice)) &&
+        (!('waypoints' in data) || isValidList(data.waypoints, 50)) &&
+        (!('stages' in data) || isValidList(data.stages, 50)) &&
+        (!('disputeIds' in data) || isValidList(data.disputeIds, 50)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidShipmentEvent(data, eventId) {
+      return hasRequiredFields([
+          'eventId', 'shipmentId', 'orderId', 'eventType', 'responsibleUserId',
+          'responsibleBusinessId', 'eventStatus', 'evidenceReferences', 'createdAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'eventId', 'shipmentId', 'orderId', 'eventType', 'fromLocation',
+          'toLocation', 'fromBusinessId', 'toBusinessId', 'responsibleUserId',
+          'responsibleBusinessId', 'quantity', 'eventStatus', 'evidenceReferences',
+          'notes', 'stageKey', 'createdAt'
+        ]) &&
+        data.eventId == eventId &&
+        isValidString(data.shipmentId, 1, 128) &&
+        isValidString(data.orderId, 1, 128) &&
+        data.eventType in allowedShipmentEventTypes() &&
+        (!('fromLocation' in data) || data.fromLocation == null || isValidLocation(data.fromLocation)) &&
+        (!('toLocation' in data) || data.toLocation == null || isValidLocation(data.toLocation)) &&
+        isOptionalString(data, 'fromBusinessId', 1, 128) &&
+        isOptionalString(data, 'toBusinessId', 1, 128) &&
+        isValidString(data.responsibleUserId, 1, 128) &&
+        isValidString(data.responsibleBusinessId, 1, 128) &&
+        isOptionalNonNegativeNumber(data, 'quantity') &&
+        data.eventStatus in ['completed', 'in_progress', 'delayed', 'flagged', 'rejected'] &&
+        isValidList(data.evidenceReferences, 20) &&
+        isOptionalString(data, 'notes', 0, 2000) &&
+        isOptionalString(data, 'stageKey', 0, 120) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidTransporter(data, transporterId) {
+      return hasRequiredFields([
+          'transporterId', 'businessId', 'transporterName', 'contactDetails',
+          'vehicleInformation', 'transporterStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'transporterId', 'businessId', 'transporterName', 'contactDetails',
+          'vehicleInformation', 'transporterStatus', 'headquartersCity',
+          'state', 'serviceAreas', 'description', 'completedTripsCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.transporterId == transporterId &&
+        isValidString(data.businessId, 1, 128) &&
+        isValidString(data.transporterName, 1, 160) &&
+        isValidContactDetails(data.contactDetails) &&
+        isValidList(data.vehicleInformation, 200) &&
+        data.transporterStatus in ['active', 'inactive', 'suspended'] &&
+        isOptionalString(data, 'headquartersCity', 0, 100) &&
+        isOptionalString(data, 'state', 0, 100) &&
+        (!('serviceAreas' in data) || isValidList(data.serviceAreas, 100)) &&
+        isOptionalString(data, 'description', 0, 2000) &&
+        isOptionalNonNegativeNumber(data, 'completedTripsCount') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data, notificationId) {
+      return hasRequiredFields([
+          'notificationId', 'recipientUserId', 'recipientBusinessId',
+          'notificationType', 'title', 'message', 'relatedCollection',
+          'relatedDocumentId', 'isRead', 'createdAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'notificationId', 'recipientUserId', 'recipientBusinessId',
+          'senderUserId', 'senderBusinessId', 'notificationType', 'title',
+          'message', 'relatedCollection', 'relatedDocumentId', 'isRead',
+          'severity', 'dedupKey', 'createdAt'
+        ]) &&
+        data.notificationId == notificationId &&
+        isValidString(data.recipientUserId, 1, 128) &&
+        isValidString(data.recipientBusinessId, 1, 128) &&
+        isOptionalString(data, 'senderUserId', 1, 128) &&
+        isOptionalString(data, 'senderBusinessId', 1, 128) &&
+        isValidString(data.notificationType, 1, 80) &&
+        isValidString(data.title, 1, 200) &&
+        isValidString(data.message, 1, 1000) &&
+        isValidString(data.relatedCollection, 1, 60) &&
+        isValidString(data.relatedDocumentId, 1, 128) &&
+        data.isRead is bool &&
+        (!('severity' in data) || data.severity in ['info', 'success', 'warning', 'error']) &&
+        isOptionalString(data, 'dedupKey', 0, 140) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidResolutionDetails(rd) {
+      return rd == null || (
+        isValidMap(rd, [
+          'resolvedByUserId', 'resolvedByBusinessId', 'resolutionSummary',
+          'adjustedQuantity', 'compensationAmount', 'resolvedAt'
+        ]) &&
+        rd.keys().hasAll(['resolutionSummary', 'resolvedAt']) &&
+        isOptionalString(rd, 'resolvedByUserId', 1, 128) &&
+        isOptionalString(rd, 'resolvedByBusinessId', 1, 128) &&
+        isValidString(rd.resolutionSummary, 1, 2000) &&
+        isOptionalNonNegativeNumber(rd, 'adjustedQuantity') &&
+        isOptionalNonNegativeNumber(rd, 'compensationAmount') &&
+        isValidString(rd.resolvedAt, 1, 64)
+      );
+    }
+
+    function isValidDispute(data, disputeId) {
+      return hasRequiredFields([
+          'disputeId', 'orderId', 'shipmentId', 'initiatedByUserId',
+          'initiatedByBusinessId', 'targetBusinessId', 'disputeType',
+          'description', 'evidenceReferences', 'disputeStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'disputeId', 'orderId', 'shipmentId', 'initiatedByUserId',
+          'initiatedByBusinessId', 'targetBusinessId', 'disputeType',
+          'description', 'evidenceDescription', 'externalEvidenceUrl',
+          'expectedQuantity', 'actualQuantity', 'evidenceReferences',
+          'disputeStatus', 'resolutionDetails', 'originalDispatchQuantity',
+          'originalInvoiceQuantity', 'unit', 'stageId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.disputeId == disputeId &&
+        isValidString(data.orderId, 1, 128) &&
+        isValidString(data.shipmentId, 1, 128) &&
+        isValidString(data.initiatedByUserId, 1, 128) &&
+        isValidString(data.initiatedByBusinessId, 1, 128) &&
+        isValidString(data.targetBusinessId, 1, 128) &&
+        isValidString(data.disputeType, 1, 80) &&
+        isValidString(data.description, 1, 3000) &&
+        isOptionalString(data, 'evidenceDescription', 0, 2000) &&
+        isOptionalHttpUrl(data, 'externalEvidenceUrl', 2048) &&
+        isOptionalNonNegativeNumber(data, 'expectedQuantity') &&
+        isOptionalNonNegativeNumber(data, 'actualQuantity') &&
+        isOptionalNonNegativeNumber(data, 'originalDispatchQuantity') &&
+        isOptionalNonNegativeNumber(data, 'originalInvoiceQuantity') &&
+        isValidList(data.evidenceReferences, 20) &&
+        data.disputeStatus in ['open', 'under_review', 'resolved', 'rejected'] &&
+        (!('resolutionDetails' in data) || isValidResolutionDetails(data.resolutionDetails)) &&
+        isOptionalString(data, 'unit', 0, 40) &&
+        isOptionalString(data, 'stageId', 0, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDisputeStatusTransition(prevStatus, nextStatus) {
+      return (prevStatus == 'open' && nextStatus in ['open', 'under_review', 'resolved', 'rejected']) ||
+        (prevStatus == 'under_review' && nextStatus in ['under_review', 'resolved', 'rejected']) ||
+        (prevStatus == 'resolved' && nextStatus == 'resolved') ||
+        (prevStatus == 'rejected' && nextStatus == 'rejected');
+    }
+
+    function isValidAuditLog(data, logId) {
+      return hasRequiredFields([
+          'logId', 'actorUserId', 'actorBusinessId', 'action',
+          'relatedCollection', 'relatedDocumentId', 'createdAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'logId', 'actorUserId', 'actorBusinessId', 'action',
+          'relatedCollection', 'relatedDocumentId', 'previousValues',
+          'newValues', 'createdAt'
+        ]) &&
+        data.logId == logId &&
+        isValidString(data.actorUserId, 1, 128) &&
+        isValidString(data.actorBusinessId, 1, 128) &&
+        isValidString(data.action, 1, 120) &&
+        isValidString(data.relatedCollection, 1, 60) &&
+        isValidString(data.relatedDocumentId, 1, 128) &&
+        (!('previousValues' in data) || data.previousValues == null || (data.previousValues is map && data.previousValues.size() <= 50)) &&
+        (!('newValues' in data) || data.newValues == null || (data.newValues is map && data.newValues.size() <= 50)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAIRecommendationUpdate(data, recommendationId) {
+      return hasRequiredFields([
+          'recommendationId', 'agentName', 'businessId',
+          'recommendationStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields([
+          'recommendationId', 'agentName', 'businessId', 'relatedRecordIds',
+          'recommendation', 'explanation', 'supportingData',
+          'recommendationStatus', 'createdAt', 'updatedAt',
+          'isDemoSeed', 'seedBatchId'
+        ]) &&
+        data.recommendationId == recommendationId &&
+        data.agentName in [
+          'demand_forecasting',
+          'disruption_risk',
+          'route_allocation',
+          'procurement_execution'
+        ] &&
+        isValidString(data.businessId, 1, 128) &&
+        data.recommendationStatus in [
+          'pending',
+          'accepted',
+          'rejected',
+          'approval_requested',
+          'dismissed'
+        ] &&
+        data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // 1. users/{uid}
+    //    Private PII (email, phone) — owner read/write only.
+    // ===============================================================
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+
+      allow create: if isOwner(uid) &&
+        isValidUser(request.resource.data, uid) &&
+        request.resource.data.accountStatus == 'active' &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          !('activeBusinessId' in request.resource.data) ||
+          request.resource.data.activeBusinessId == null ||
+          hasActiveMembership(request.resource.data.activeBusinessId)
+        );
+
+      allow update: if isOwner(uid) &&
+        isValidUser(request.resource.data, uid) &&
+        areImmutableFieldsUnchanged(['uid', 'email', 'createdAt']) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'fullName', 'phone', 'activeBusinessId', 'activeRole',
+          'accountStatus', 'updatedAt'
+        ]) &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          request.resource.data.accountStatus == resource.data.accountStatus ||
+          (resource.data.accountStatus == 'active' && request.resource.data.accountStatus == 'deactivated')
+        ) &&
+        (
+          !('activeBusinessId' in request.resource.data) ||
+          request.resource.data.activeBusinessId == null ||
+          request.resource.data.activeBusinessId == resource.data.activeBusinessId ||
+          hasActiveMembership(request.resource.data.activeBusinessId)
+        );
+
+      // Preserve relational integrity; deactivate account via accountStatus instead.
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 2. businesses/{businessId}
+    //    Marketplace directory readable by authenticated users.
+    //    Note: For strict PII separation, consider splitting private
+    //    contact details into a restricted subcollection in production.
+    // ===============================================================
+    match /businesses/{businessId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+        isValidBusiness(request.resource.data, businessId) &&
+        request.resource.data.ownerUserId == request.auth.uid &&
+        request.resource.data.businessStatus == 'active' &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+
+      allow update: if isAuthenticated() &&
+        (
+          hasBusinessPermission(businessId, 'business:update') ||
+          resource.data.ownerUserId == request.auth.uid
+        ) &&
+        isValidBusiness(request.resource.data, businessId) &&
+        areImmutableFieldsUnchanged([
+          'businessId', 'ownerUserId', 'createdAt', 'businessStatus', 'roles'
+        ]) &&
+        request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 3. businessMemberships/{membershipId}
+    //    Deterministic ID `${userId}__${businessId}`.
+    //    NOTE: Cross-business fan-out notification queries
+    //    (`notifyBusinessMembers`) should run via trusted Admin SDK backend.
+    // ===============================================================
+    match /businessMemberships/{membershipId} {
+      allow get: if isAuthenticated() && (
+        (
+          resource == null &&
+          membershipId.split('__').size() >= 2 &&
+          membershipId.split('__')[0] == request.auth.uid
+        ) ||
+        (
+          resource != null && (
+            resource.data.userId == request.auth.uid ||
+            hasActiveMembership(resource.data.businessId)
+          )
+        )
+      );
+
+      allow list: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        hasActiveMembership(resource.data.businessId)
+      );
+
+      allow create: if isAuthenticated() &&
+        isValidMembership(request.resource.data, membershipId) &&
+        request.resource.data.joinedAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          (
+            request.resource.data.userId == request.auth.uid &&
+            isBusinessOwner(request.resource.data.businessId) &&
+            request.resource.data.membershipStatus == 'active' &&
+            !exists(membershipPath(request.auth.uid, request.resource.data.businessId))
+          ) ||
+          hasBusinessPermission(request.resource.data.businessId, 'members:manage')
+        );
+
+      allow update: if isAuthenticated() &&
+        hasBusinessPermission(resource.data.businessId, 'members:manage') &&
+        isValidMembership(request.resource.data, membershipId) &&
+        areImmutableFieldsUnchanged(['membershipId', 'userId', 'businessId', 'joinedAt']) &&
+        request.resource.data.updatedAt == request.time &&
+        // Non-owners cannot alter the business owner's membership or self-escalate.
+        (
+          isBusinessOwner(resource.data.businessId) ||
+          (
+            resource.data.userId != request.auth.uid &&
+            resource.data.userId != get(/databases/$(database)/documents/businesses/$(resource.data.businessId)).data.ownerUserId
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 4. products/{productId}
+    //    Marketplace listings readable by authenticated users.
+    //    SECURITY TRADEOFF NOTE:
+    //    `orderService.confirmOrderSideTransaction` reserves product stock
+    //    inside a client transaction when both buyer & supplier confirm.
+    //    Allowing any buyer to directly mutate another business's `products`
+    //    document is unsafe because clients could forge stock exhaustion.
+    //    Rules therefore restrict updates strictly to active members of the
+    //    product's owning business with 'products:update'. Production stock
+    //    reservation on buyer-side confirmation should move to a Cloud Function
+    //    or FastAPI backend using the Firebase Admin SDK.
+    // ===============================================================
+    match /products/{productId} {
+      allow read: if isAuthenticated();
+
+      allow create: if hasBusinessPermission(request.resource.data.businessId, 'products:create') &&
+        request.resource.data.ownerId == request.auth.uid &&
+        isValidProduct(request.resource.data, productId) &&
+        request.resource.data.reservedQuantity == 0 &&
+        (request.resource.data.availableQuantity == 0 || request.resource.data.MOQ <= request.resource.data.availableQuantity) &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+
+      allow update: if hasBusinessPermission(resource.data.businessId, 'products:update') &&
+        isValidProduct(request.resource.data, productId) &&
+        areImmutableFieldsUnchanged(['productId', 'businessId', 'ownerId', 'createdAt']) &&
+        request.resource.data.updatedAt == request.time;
+
+      // Archive listings via listingStatus = 'archived' instead of hard delete.
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 5. orders/{orderId}
+    //    Readable by buyer, supplier, or assigned transporter business.
+    //    Confirmed snapshots & terms are frozen once `isLocked == true`.
+    // ===============================================================
+    match /orders/{orderId} {
+      allow read: if isAuthenticated() && (
+        hasActiveMembership(resource.data.buyerBusinessId) ||
+        hasActiveMembership(resource.data.supplierBusinessId) ||
+        (
+          'transporterBusinessId' in resource.data &&
+          resource.data.transporterBusinessId != null &&
+          hasActiveMembership(resource.data.transporterBusinessId)
+        )
+      );
+
+      allow create: if isAuthenticated() &&
+        isValidOrder(request.resource.data, orderId) &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          (
+            request.resource.data.orderType in ['quotation_request', 'purchase_request'] &&
+            hasBusinessPermission(request.resource.data.buyerBusinessId, 'orders:create') &&
+            request.resource.data.buyerUserId == request.auth.uid &&
+            (!('isLocked' in request.resource.data) || request.resource.data.isLocked == false) &&
+            (!('confirmedSnapshot' in request.resource.data) || request.resource.data.confirmedSnapshot == null) &&
+            (!('supplierConfirmed' in request.resource.data) || request.resource.data.supplierConfirmed == false)
+          ) ||
+          (
+            request.resource.data.orderType == 'warehouse_transfer' &&
+            request.resource.data.buyerBusinessId == request.resource.data.supplierBusinessId &&
+            hasBusinessPermission(request.resource.data.buyerBusinessId, 'orders:create') &&
+            request.resource.data.buyerUserId == request.auth.uid
+          ) ||
+          (
+            request.resource.data.orderType == 'sales_proposal' &&
+            hasBusinessPermission(request.resource.data.supplierBusinessId, 'orders:create') &&
+            request.resource.data.supplierUserId == request.auth.uid &&
+            (!('isLocked' in request.resource.data) || request.resource.data.isLocked == false) &&
+            (!('confirmedSnapshot' in request.resource.data) || request.resource.data.confirmedSnapshot == null) &&
+            (!('buyerConfirmed' in request.resource.data) || request.resource.data.buyerConfirmed == false)
+          )
+        );
+
+      allow update: if isAuthenticated() &&
+        (
+          hasActiveMembership(resource.data.buyerBusinessId) ||
+          hasActiveMembership(resource.data.supplierBusinessId)
+        ) &&
+        isValidOrder(request.resource.data, orderId) &&
+        areImmutableFieldsUnchanged([
+          'orderId', 'orderType', 'buyerBusinessId', 'supplierBusinessId',
+          'buyerUserId', 'productId', 'createdAt'
+        ]) &&
+        request.resource.data.updatedAt == request.time &&
+        // Neither party may forge the counterparty's confirmation flag to true.
+        (
+          !('buyerConfirmed' in request.resource.data) ||
+          request.resource.data.buyerConfirmed != true ||
+          (('buyerConfirmed' in resource.data) && resource.data.buyerConfirmed == true) ||
+          hasBusinessPermission(resource.data.buyerBusinessId, 'orders:confirm')
+        ) &&
+        (
+          !('supplierConfirmed' in request.resource.data) ||
+          request.resource.data.supplierConfirmed != true ||
+          (('supplierConfirmed' in resource.data) && resource.data.supplierConfirmed == true) ||
+          hasBusinessPermission(resource.data.supplierBusinessId, 'orders:confirm')
+        ) &&
+        // Once confirmed & locked, frozen commercial terms cannot be overwritten.
+        (
+          !('isLocked' in resource.data && resource.data.isLocked == true) ||
+          (
+            request.resource.data.isLocked == true &&
+            areImmutableFieldsUnchanged([
+              'confirmedSnapshot',
+              'agreedPrice',
+              'priceSnapshot',
+              'quantity',
+              'totalAmount',
+              'productNameSnapshot',
+              'productDescriptionSnapshot',
+              'buyerBusinessSnapshot',
+              'supplierBusinessSnapshot',
+              'buyerConfirmed',
+              'supplierConfirmed',
+              'confirmedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 6. warehouses/{warehouseId}
+    //    Directory readable by signed-in users; managed by owning business.
+    // ===============================================================
+    match /warehouses/{warehouseId} {
+      allow read: if isAuthenticated();
+
+      allow create: if hasBusinessPermission(request.resource.data.businessId, 'warehouses:manage') &&
+        isValidWarehouse(request.resource.data, warehouseId) &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+
+      allow update: if hasBusinessPermission(resource.data.businessId, 'warehouses:manage') &&
+        isValidWarehouse(request.resource.data, warehouseId) &&
+        areImmutableFieldsUnchanged(['warehouseId', 'businessId', 'createdAt']) &&
+        request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 7. inventory/{inventoryId}
+    //    Deterministic ID `${businessId}__${warehouseId}__${productId}`.
+    //    Strictly private to active members of `businessId`.
+    // ===============================================================
+    match /inventory/{inventoryId} {
+      allow read: if hasActiveMembership(resource.data.businessId);
+
+      allow create: if hasBusinessPermission(request.resource.data.businessId, 'inventory:write') &&
+        isValidInventory(request.resource.data, inventoryId) &&
+        request.resource.data.lastUpdatedAt == request.time;
+
+      allow update: if hasBusinessPermission(resource.data.businessId, 'inventory:write') &&
+        isValidInventory(request.resource.data, inventoryId) &&
+        areImmutableFieldsUnchanged(['inventoryId', 'businessId', 'warehouseId', 'productId']) &&
+        request.resource.data.lastUpdatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 8. shipments/{shipmentId}
+    //    Scoped to buyer, supplier, or currentResponsibleBusinessId.
+    // ===============================================================
+    match /shipments/{shipmentId} {
+      allow read: if isAuthenticated() && isShipmentParty(resource.data);
+
+      allow create: if isAuthenticated() &&
+        isValidShipment(request.resource.data, shipmentId) &&
+        (
+          hasBusinessPermission(request.resource.data.supplierBusinessId, 'shipments:create') ||
+          hasBusinessPermission(request.resource.data.buyerBusinessId, 'shipments:create')
+        ) &&
+        exists(/databases/$(database)/documents/orders/$(request.resource.data.orderId)) &&
+        get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.buyerBusinessId == request.resource.data.buyerBusinessId &&
+        get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.supplierBusinessId == request.resource.data.supplierBusinessId &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+
+      allow update: if isAuthenticated() &&
+        isShipmentParty(resource.data) &&
+        isValidShipment(request.resource.data, shipmentId) &&
+        areImmutableFieldsUnchanged([
+          'shipmentId', 'orderId', 'buyerBusinessId', 'supplierBusinessId', 'createdAt'
+        ]) &&
+        request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 9. shipmentEvents/{eventId} — STRICTLY APPEND-ONLY
+    // ===============================================================
+    match /shipmentEvents/{eventId} {
+      allow read: if isAuthenticated() && (
+        (
+          exists(/databases/$(database)/documents/shipments/$(resource.data.shipmentId)) &&
+          isShipmentParty(get(/databases/$(database)/documents/shipments/$(resource.data.shipmentId)).data)
+        ) ||
+        (resource.data.fromBusinessId != null && hasActiveMembership(resource.data.fromBusinessId)) ||
+        (resource.data.toBusinessId != null && hasActiveMembership(resource.data.toBusinessId)) ||
+        hasActiveMembership(resource.data.responsibleBusinessId)
+      );
+
+      allow create: if hasActiveMembership(request.resource.data.responsibleBusinessId) &&
+        request.resource.data.responsibleUserId == request.auth.uid &&
+        isValidShipmentEvent(request.resource.data, eventId) &&
+        exists(/databases/$(database)/documents/shipments/$(request.resource.data.shipmentId)) &&
+        (
+          request.resource.data.responsibleBusinessId == get(/databases/$(database)/documents/shipments/$(request.resource.data.shipmentId)).data.buyerBusinessId ||
+          request.resource.data.responsibleBusinessId == get(/databases/$(database)/documents/shipments/$(request.resource.data.shipmentId)).data.supplierBusinessId ||
+          request.resource.data.responsibleBusinessId == get(/databases/$(database)/documents/shipments/$(request.resource.data.shipmentId)).data.currentResponsibleBusinessId
+        ) &&
+        request.resource.data.createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 10. transporters/{transporterId}
+    //     Directory readable by signed-in users; managed by owning business.
+    // ===============================================================
+    match /transporters/{transporterId} {
+      allow read: if isAuthenticated();
+
+      allow create: if hasBusinessPermission(request.resource.data.businessId, 'transporters:manage') &&
+        isValidTransporter(request.resource.data, transporterId) &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+
+      allow update: if hasBusinessPermission(resource.data.businessId, 'transporters:manage') &&
+        isValidTransporter(request.resource.data, transporterId) &&
+        areImmutableFieldsUnchanged(['transporterId', 'businessId', 'createdAt']) &&
+        request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 11. notifications/{notificationId}
+    //     Recipient-only read & `isRead` toggle; immutable content.
+    // ===============================================================
+    match /notifications/{notificationId} {
+      allow read: if isAuthenticated() && resource.data.recipientUserId == request.auth.uid;
+
+      allow create: if isAuthenticated() &&
+        isValidNotification(request.resource.data, notificationId) &&
+        request.resource.data.isRead == false &&
+        request.resource.data.createdAt == request.time &&
+        (
+          (
+            'senderUserId' in request.resource.data &&
+            request.resource.data.senderUserId == request.auth.uid &&
+            'senderBusinessId' in request.resource.data &&
+            request.resource.data.senderBusinessId != null &&
+            hasActiveMembership(request.resource.data.senderBusinessId)
+          ) ||
+          (
+            request.resource.data.recipientUserId == request.auth.uid &&
+            (
+              !('senderUserId' in request.resource.data) ||
+              request.resource.data.senderUserId == null ||
+              request.resource.data.senderUserId == request.auth.uid
+            )
+          )
+        );
+
+      allow update: if isAuthenticated() &&
+        resource.data.recipientUserId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']) &&
+        request.resource.data.isRead is bool &&
+        isValidNotification(request.resource.data, notificationId);
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 12. disputes/{disputeId}
+    //     Scoped to initiating and target businesses; original snapshots immutable.
+    // ===============================================================
+    match /disputes/{disputeId} {
+      allow read: if isAuthenticated() && (
+        hasActiveMembership(resource.data.initiatedByBusinessId) ||
+        hasActiveMembership(resource.data.targetBusinessId)
+      );
+
+      allow create: if hasActiveMembership(request.resource.data.initiatedByBusinessId) &&
+        request.resource.data.initiatedByUserId == request.auth.uid &&
+        request.resource.data.disputeStatus == 'open' &&
+        (!('resolutionDetails' in request.resource.data) || request.resource.data.resolutionDetails == null) &&
+        isValidDispute(request.resource.data, disputeId) &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+
+      allow update: if isAuthenticated() &&
+        (
+          hasActiveMembership(resource.data.initiatedByBusinessId) ||
+          hasActiveMembership(resource.data.targetBusinessId)
+        ) &&
+        isValidDispute(request.resource.data, disputeId) &&
+        areImmutableFieldsUnchanged([
+          'disputeId', 'orderId', 'shipmentId', 'initiatedByUserId',
+          'initiatedByBusinessId', 'targetBusinessId', 'expectedQuantity',
+          'originalDispatchQuantity', 'originalInvoiceQuantity', 'createdAt'
+        ]) &&
+        isValidDisputeStatusTransition(resource.data.disputeStatus, request.resource.data.disputeStatus) &&
+        request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 13. auditLogs/{logId} — STRICTLY APPEND-ONLY
+    // ===============================================================
+    match /auditLogs/{logId} {
+      allow read: if hasActiveMembership(resource.data.actorBusinessId);
+
+      allow create: if isAuthenticated() &&
+        request.resource.data.actorUserId == request.auth.uid &&
+        hasActiveMembership(request.resource.data.actorBusinessId) &&
+        isValidAuditLog(request.resource.data, logId) &&
+        request.resource.data.createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 14. aiRecommendations/{recommendationId}
+    //     Created exclusively by trusted Python FastAPI backend (Admin SDK).
+    // ===============================================================
+    match /aiRecommendations/{recommendationId} {
+      allow read: if hasActiveMembership(resource.data.businessId);
+
+      // Written exclusively by Python FastAPI backend via Firebase Admin SDK (or seed script).
+      allow create: if false;
+
+      allow update: if hasBusinessPermission(resource.data.businessId, 'ai:action') &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'recommendationStatus', 'updatedAt'
+        ]) &&
+        request.resource.data.updatedAt == request.time &&
+        isValidAIRecommendationUpdate(request.resource.data, recommendationId);
+
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 15. agentRuns/{runId}
+    //     PS-05 Autonomous Control Tower execution runs.
+    //     Created and updated exclusively by Python FastAPI backend (Admin SDK).
+    // ===============================================================
+    match /agentRuns/{runId} {
+      allow read: if hasActiveMembership(resource.data.businessId);
+
+      // Written exclusively by Python FastAPI backend via Firebase Admin SDK.
+      allow create, update, delete: if false;
+    }
+
+    // ===============================================================
+    // 16. kpiSnapshots/{snapshotId}
+    //     PS-05 Autonomous Control Tower KPI snapshots.
+    //     Created and updated exclusively by Python FastAPI backend (Admin SDK).
+    // ===============================================================
+    match /kpiSnapshots/{snapshotId} {
+      allow read: if hasActiveMembership(resource.data.businessId);
+
+      // Written exclusively by Python FastAPI backend via Firebase Admin SDK.
+      allow create, update, delete: if false;
+    }
+
+    // ===============================================================
+    // 17. disruptionScenarios/{scenarioId}
+    //     PS-05 Autonomous Control Tower disruption scenarios.
+    //     Global preset scenarios (no businessId, null businessId, or isGlobal == true)
+    //     are readable by any authenticated user; business-scoped scenarios are
+    //     restricted strictly to active members of `resource.data.businessId`.
+    // ===============================================================
+    match /disruptionScenarios/{scenarioId} {
+      allow read: if isAuthenticated() && (
+        !('businessId' in resource.data) ||
+        resource.data.businessId == null ||
+        ('isGlobal' in resource.data && resource.data.isGlobal == true) ||
+        hasActiveMembership(resource.data.businessId)
+      );
+
+      // Written exclusively by Python FastAPI backend via Firebase Admin SDK.
+      allow create, update, delete: if false;
+    }
+
+    // ===============================================================
+    // Default Deny Catch-All
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

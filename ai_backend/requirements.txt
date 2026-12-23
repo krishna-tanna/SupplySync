@@ -1,0 +1,24 @@
+# Core API & Firebase Admin SDK
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.9.0
+python-dotenv>=1.0.1
+httpx>=0.27.0
+firebase-admin>=6.5.0
+google-cloud-firestore>=2.19.0
+
+# Multi-Agent Cyclic Orchestration
+langgraph>=0.2.60
+
+# Data processing & Demand Forecasting Agent
+numpy>=1.26.0
+pandas>=2.2.0
+scikit-learn>=1.5.0
+statsmodels>=0.14.2
+
+# Route & Allocation Optimization Agent (Graph + MILP)
+networkx>=3.3
+ortools>=9.10.4067
+
+# Testing
+pytest>=8.3.0

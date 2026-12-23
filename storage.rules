@@ -1,0 +1,78 @@
+rules_version = '2';
+
+// SupplySync AI — Firebase Storage Security Rules
+// Secures live camera dispatch invoices, handover proofs, and dispute evidence.
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isActiveMember(businessId) {
+      return isSignedIn() &&
+        firestore.exists(/databases/(default)/documents/businessMemberships/$(request.auth.uid + '__' + businessId)) &&
+        firestore.get(/databases/(default)/documents/businessMemberships/$(request.auth.uid + '__' + businessId)).data.membershipStatus == 'active';
+    }
+
+    function isAllowedImageOrPdf() {
+      return request.resource.size < 10 * 1024 * 1024 && (
+        request.resource.contentType.matches('image/.*') ||
+        request.resource.contentType == 'application/pdf'
+      );
+    }
+
+    // Dispatch invoices captured strictly via live camera
+    match /shipments/{businessId}/{shipmentId}/invoices/{fileName} {
+      allow read: if isSignedIn() && (
+        isActiveMember(businessId) ||
+        (
+          firestore.exists(/databases/(default)/documents/shipments/$(shipmentId)) && (
+            isActiveMember(firestore.get(/databases/(default)/documents/shipments/$(shipmentId)).data.buyerBusinessId) ||
+            isActiveMember(firestore.get(/databases/(default)/documents/shipments/$(shipmentId)).data.supplierBusinessId) ||
+            isActiveMember(firestore.get(/databases/(default)/documents/shipments/$(shipmentId)).data.currentResponsibleBusinessId)
+          )
+        )
+      );
+      allow create: if isActiveMember(businessId) && isAllowedImageOrPdf();
+      // Invoices are immutable evidence once uploaded
+      allow update, delete: if false;
+    }
+
+    // Shipment handover event evidence
+    match /shipments/{businessId}/{shipmentId}/events/{fileName} {
+      allow read: if isSignedIn() && (
+        isActiveMember(businessId) ||
+        (
+          firestore.exists(/databases/(default)/documents/shipments/$(shipmentId)) && (
+            isActiveMember(firestore.get(/databases/(default)/documents/shipments/$(shipmentId)).data.buyerBusinessId) ||
+            isActiveMember(firestore.get(/databases/(default)/documents/shipments/$(shipmentId)).data.supplierBusinessId) ||
+            isActiveMember(firestore.get(/databases/(default)/documents/shipments/$(shipmentId)).data.currentResponsibleBusinessId)
+          )
+        )
+      );
+      allow create: if isActiveMember(businessId) && isAllowedImageOrPdf();
+      allow update, delete: if false;
+    }
+
+    // Dispute evidence (quantity mismatch, missing/damaged goods)
+    match /disputes/{businessId}/{disputeId}/evidence/{fileName} {
+      allow read: if isSignedIn() && (
+        isActiveMember(businessId) ||
+        (
+          firestore.exists(/databases/(default)/documents/disputes/$(disputeId)) && (
+            isActiveMember(firestore.get(/databases/(default)/documents/disputes/$(disputeId)).data.initiatedByBusinessId) ||
+            isActiveMember(firestore.get(/databases/(default)/documents/disputes/$(disputeId)).data.targetBusinessId)
+          )
+        )
+      );
+      allow create: if isActiveMember(businessId) && isAllowedImageOrPdf();
+      allow update, delete: if false;
+    }
+
+    // Default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

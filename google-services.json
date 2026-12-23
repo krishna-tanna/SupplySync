@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "343772093899",
+    "project_id": "supplysyncai-fb81d",
+    "storage_bucket": "supplysyncai-fb81d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:343772093899:android:fc0eb0b962f8c2fe712a4e",
+        "android_client_info": {
+          "package_name": "com.krishnatanna.supplysyncai"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC-i-GljfDEVuOAtYmMYtriIPsP6MoBYjQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

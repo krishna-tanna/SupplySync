@@ -31,7 +31,13 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
 .env*.local
+ai_backend/.env
+service-account*.json
+ai_backend/service-account*.json
+ai_backend/.venv/
+__pycache__/
 
 # typescript
 *.tsbuildinfo
@@ -39,3 +45,15 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# local Android signing credentials & build outputs
+credentials.json
+credentials/
+*.keystore
+*.apk
+*.aab
+
+# test & agent caches
+.pytest_cache/
+.agents/
+.claude/

@@ -1,0 +1,794 @@
+================================================================================
+SUPPLYSYNC AI — COMPREHENSIVE IMPLEMENTATION REPORT & ARCHITECTURE BLUEPRINT
+================================================================================
+Hackathon       : Proton Solutions — Agentic AI Hackathon 2026
+Problem ID      : PS-05 — Autonomous Supply Chain Optimization and Intelligent
+                  Logistics Management
+Domain          : Intelligent Automation & Operations Optimization
+Target Platform : Android Mobile Application (Standalone APK) + Cloud Agentic
+                  AI Multi-Agent Backend
+Prepared For    : SupplySync AI (F:\Btech\Projects\SupplySyncAI)
+================================================================================
+
+
+================================================================================
+1. EXECUTIVE SUMMARY & ALIGNMENT WITH OFFICIAL PS-05
+================================================================================
+
+Official PS-05 Mandate (from the Hackathon Booklet, Pages 9–11 & 18–20):
+-----------------------------------------------------------------------
+Build a working, autonomous multi-agent supply chain control tower that:
+  1. Models multi-node inventory levels, supplier lead times, carrier
+     capacities, and SKU demand forecasts.
+  2. Detects real-time or simulated disruption signals across routes,
+     suppliers, and fulfillment centers (including CASCADING multi-tier
+     disruptions).
+  3. Autonomously NEGOTIATES and computes optimal re-routing, inventory
+     reallocation, modal shifts, and procurement adjustments.
+  4. Quantifies trade-offs across COST, DELIVERY LATENCY, and SLA COMPLIANCE
+     before committing plans.
+  5. Generates actionable dispatch orders, inventory transfer orders, and
+     supplier communication schedules — backed by transparent, timestamped
+     execution logs and deterministic error-recovery guardrails.
+
+Official Judging Weightage (Total = 100%):
+------------------------------------------
+  - Agentic AI Architecture      : 20%  (planning, memory/state, tools, guardrails)
+  - Technical Implementation     : 20%  (code quality, solvers, real execution)
+  - Multi-Agent Coordination     : 15%  (agent roles, protocols, negotiation)
+  - Innovation & Creativity      : 15%  (novel neuro-symbolic & mobile UX)
+  - Problem Understanding        : 10%  (realistic multi-tier constraints)
+  - Testing & Reliability        : 10%  (cascading tests, recovery, logs)
+  - Documentation & Demo         : 10%  (diagrams, setup, live video)
+
+CRITICAL RULE FROM PAGE 21 OF THE BOOKLET:
+  "Submissions must execute end-to-end and demonstrate genuine autonomous
+   agent behavior. Non-functional prototypes, hardcoded mock outputs, or
+   static UI designs will not qualify for evaluation."
+
+Core Strategy for Winning PS-05 on Android:
+-------------------------------------------
+Combine a **Neuro-Symbolic Multi-Agent Backend** (LangGraph + Google OR-Tools
++ NetworkX + statsmodels + Gemini/Groq LLM reasoning with deterministic
+fallback) with an **Android Control Tower App** (upgraded from our existing
+Expo React Native + TypeScript + Firebase Firestore codebase and compiled to
+an installable Android APK). Every decision is mathematically feasible,
+negotiated across specialized agents, verified by a Critic/Guardrail agent,
+streamed live as timestamped telemetry to Android, and executed directly into
+live Firestore operational tables (orders, shipments, inventory, notifications)
+with measurable Before-vs-After KPI improvements.
+
+
+================================================================================
+2. HONEST GAP ANALYSIS OF THE CURRENT CODEBASE
+================================================================================
+
+Before rebuilding, here is an objective audit of what already exists in
+`SupplySyncAI` vs. what PS-05 judges require:
+
+A. WHAT IS GOOD (KEEP & REUSE)
+------------------------------
+  1. Clean Visual Design System (`src/theme/index.ts`, `src/components/common/UI.tsx`):
+     Earth-tone ivory/leaf-green palette, cards, badges, progress bars, SVG
+     charts (`SimpleCharts.tsx`), and simulated route map (`SimulatedRouteMap.tsx`).
+  2. Firebase Auth + 14-Collection Firestore Schema (`src/types/firestore.ts`,
+     `firestore.rules`, `src/services/firebase/*`):
+     Already supports multi-node entities (businesses, warehouses, inventory,
+     products, transporters, orders, shipments, shipmentEvents, disputes,
+     notifications, auditLogs, aiRecommendations) on the FREE Firebase Spark
+     plan (no billing required).
+  3. Idempotent Demo Seeder (`scripts/seedFirestore.mjs` + `demoSeedDataset.mjs`):
+     Seeds a realistic multi-hub Indian textile/agri supply-chain network
+     (Surat, Rajkot, Nagpur, Warangal, Coimbatore, Navi Mumbai, Bengaluru,
+     Vadodara, Pune, New Delhi, Indore).
+  4. FastAPI + Firebase Admin Skeleton (`ai_backend/`):
+     Already has Firebase ID token verification, membership RBAC, and baseline
+     usage of pandas, scikit-learn, statsmodels, networkx, and OR-Tools.
+
+B. CRITICAL GAPS THAT WOULD CAUSE DISQUALIFICATION OR LOW SCORES TODAY
+----------------------------------------------------------------------
+  1. FRONTEND AI CONTROL TOWER IS DISCONNECTED FROM THE BACKEND:
+     `AIControlTowerScreens.tsx` displays hardcoded `DEMO_FORECASTS`,
+     `DEMO_DISRUPTIONS`, and `DEMO_AI_RECOMMENDATIONS`. It NEVER invokes the
+     Python backend (`triggerAIAgentAnalysis` is unused). This violates
+     Common Requirement #01 ("real-time AI inference and autonomous task
+     execution—not hardcoded mock outputs").
+  2. NO TRUE MULTI-AGENT ORCHESTRATION OR INTER-AGENT NEGOTIATION:
+     The 4 Python agents in `ai_backend/app/agents/` are 4 isolated, stateless
+     REST functions. They do NOT pass messages, do NOT negotiate Cost vs. SLA
+     conflicts, have NO shared persistent state graph, NO autonomous task
+     planner, and NO Critic/Recovery loop.
+  3. NO LIVE EXECUTION TELEMETRY / THOUGHT & TOOL LOGS:
+     Common Requirement #08 mandates timestamped execution logs recording
+     agent thoughts, decisions, tool calls, inter-agent messages, and
+     outcomes. None exist yet.
+  4. NO CASCADING DISRUPTION SIMULATOR OR BEFORE/AFTER KPI PROOF:
+     PS-05 evaluation specifically checks "measurable improvement in simulated
+     KPIs (cost, fill rate, delay recovery), robustness under cascading
+     disruptions, and clarity of agent negotiation and trade-off justification."
+     Currently there is no way for a judge to inject a disruption (e.g., port/
+     highway closure + supplier delay + demand spike) and watch the system
+     re-optimize and prove KPI recovery.
+  5. NO CLOSED-LOOP EXECUTION FROM AI PLANS INTO OPERATIONAL TABLES:
+     Accepting an AI recommendation only flips a status string to `'accepted'`.
+     It does NOT generate real Transfer Orders, Rerouted Shipments, Purchase
+     Reorders, or Supplier Communication Schedules in Firestore.
+  6. WEAK OPTIMIZATION SOLVER:
+     Current `route_allocation.py` only runs a tiny 1-product LP with 3-node
+     static weights and no carrier capacities, no modal shifts (Road Express vs
+     Standard vs Rail/Inter-Warehouse), no multi-tier cascade, and no Pareto
+     Cost-vs-SLA frontier generation.
+  7. LOCALHOST-ONLY ANDROID NETWORKING:
+     `EXPO_PUBLIC_AI_API_URL=http://10.0.2.2:8000` only works inside an Android
+     emulator on the developer's PC—not on a physical Android phone or an
+     evaluator's device.
+
+
+================================================================================
+3. BEST TECHNOLOGY STACK FOR THE ANDROID APP & AGENTIC BACKEND
+================================================================================
+
+A. ANDROID APP FRAMEWORK COMPARISON (WHY UPGRADING EXPO REACT NATIVE WINS)
+--------------------------------------------------------------------------
+  Option 1: Expo React Native + TypeScript -> Standalone Android APK [BEST CHOICE]
+    + Reuses our existing polished UI components, theme, Firebase services,
+      and 14-collection mappers (saves 60%+ frontend build time).
+    + Compiles to a real, standalone installable Android `.apk` via EAS Build
+      (`npx eas-cli build -p android --profile preview`) or local Gradle build
+      (`npx expo run:android --variant release`) — NO Expo Go required for judges!
+    + Native-grade charts (`react-native-svg`), interactive network graphs,
+      real-time Firestore `onSnapshot` streaming, and Android local notifications.
+
+  Option 2: Native Kotlin + Jetpack Compose
+    - Best raw Android performance, but requires rewriting 100% of screens,
+      models, and Firebase integration from scratch. High risk in a hackathon.
+
+  Option 3: Flutter
+    - Great UI, but also requires a complete rewrite from scratch with zero
+      reuse of the existing TypeScript types, store, and screens.
+
+  VERDICT: Keep Expo React Native + TypeScript, refactor navigation & screens
+  around the PS-05 Autonomous Control Tower, and ship a real signed Android APK.
+
+B. AGENTIC AI ORCHESTRATION FRAMEWORK (BACKEND CORE)
+----------------------------------------------------
+  Option 1: LangGraph (Python) + FastAPI + Pydantic v2  [BEST CHOICE]
+    + Explicit cyclic StateGraph (`TypedDict` / Pydantic shared state) that
+      directly models the official PS-05 closed-loop diagram (Page 1 & Page 10):
+      Perception/Forecast -> Risk Sensing -> Optimization Solver ->
+      Procurement & Negotiation -> Critic & Self-Recovery -> Execution!
+    + Supports conditional edges for iterative self-healing loops (e.g., if
+      OR-Tools returns INFEASIBLE or Critic flags a budget/SLA violation, route
+      back to Optimization Agent with relaxed constraints — max 3 retries).
+    + Native per-node execution tracing, checkpointing, and human-in-the-loop
+      interrupts (approve before committing high-cost actions).
+    + Far more deterministic and debuggable than free-form chat loops (AutoGen)
+      or rigid sequential chains (basic CrewAI).
+
+  Option 2: Hybrid Neuro-Symbolic AI (Solvers + LLM)  [CRITICAL INNOVATION]
+    Never let an LLM guess math, routes, or stock quantities (hallucination risk).
+    Instead:
+    - SYMBOLIC / MATHEMATICAL LAYER (100% Verifiable):
+        * Demand Forecasting  : `statsmodels` (Holt-Winters Exponential Smoothing),
+                                `scikit-learn`, `pandas`, `numpy` + Safety Stock
+                                & Reorder Point formulas.
+        * Graph & Cascade Sim : `networkx` (Directed Multi-Tier Supply Graph:
+                                Suppliers -> Factories -> Warehouses -> Carriers
+                                -> Demand Hubs) with BFS/shortest-path blast
+                                radius propagation.
+        * Multi-Constraint Opt: `Google OR-Tools` (MILP / CBC + GLOP Linear
+                                Solver + VRPTW routing) computing 3 Pareto
+                                optimal plans: Min-Cost, Balanced, Max-SLA.
+    - NEURAL / LLM REASONING LAYER (Explainability, Negotiation & Comms):
+        * Primary LLM  : Google Gemini 2.5 Flash (via `google-genai` SDK — fast,
+                         free tier available, native JSON structured output) OR
+                         Groq Llama 3.3 70B (sub-second latency).
+        * Deterministic Fallback: If LLM quota/internet fails, structured
+                         deterministic reasoning templates generate valid
+                         negotiation arguments & supplier emails using exact
+                         solver numbers so the app NEVER fails during a demo!
+
+C. DATABASE, REAL-TIME STREAMING & CLOUD HOSTING (100% FREE TIER)
+-----------------------------------------------------------------
+  - Operational & Telemetry DB : Firebase Cloud Firestore (Spark Free Plan)
+    * Existing 14 collections + 3 new PS-05 collections (`agentRuns`,
+      `disruptionScenarios`, `kpiSnapshots`).
+    * Real-time streaming to Android via Firestore `onSnapshot` (each LangGraph
+      node writes its live thought/tool/negotiation step into `agentRuns/{runId}`
+      so the Android app animates agent progress in real time with ZERO flaky
+      mobile WebSocket disconnects!).
+  - Backend Hosting            : Render.com / Railway / Google Cloud Run
+    * Deploy `ai_backend` via Dockerfile -> public HTTPS URL
+      (`https://supplysync-ai-api.onrender.com`).
+    * Android APK connects directly over HTTPS from ANY Wi-Fi or mobile data
+      network (zero `10.0.2.2` / LAN IP issues during judge testing!).
+
+
+================================================================================
+4. TARGET MULTI-AGENT ARCHITECTURE (PS-05 CLOSED-LOOP PIPELINE)
+================================================================================
+
+A. HIGH-LEVEL SYSTEM ARCHITECTURE
+---------------------------------
+  +-----------------------------------------------------------------------+
+  |                    ANDROID APP (Standalone APK)                       |
+  |  [Command KPIs] [Network Graph] [Disruption Sim] [Live Agent Stream]  |
+  |  [Cost vs SLA Studio] [Directives & Auto-Exec] [Orders/Inv/Shipments] |
+  +-------------------------+-------------------------+-------------------+
+                            | HTTPS REST (Bearer JWT) | Real-Time onSnapshot
+                            v                         v
+  +-----------------------------------+   +-------------------------------+
+  |   PYTHON FASTAPI + LANGGRAPH      |   |   FIREBASE (Spark Free Plan)  |
+  |   (Deployed on Render/Cloud Run)  |<->|  - Firebase Auth (JWT RBAC)   |
+  |                                   |   |  - Cloud Firestore (17 cols): |
+  |  [1] Demand & Inventory Forecast  |   |    * Core 14 operational cols |
+  |      (statsmodels + ROP/Safety)   |   |    * agentRuns (live traces)  |
+  |                |                  |   |    * disruptionScenarios      |
+  |                v                  |   |    * kpiSnapshots             |
+  |  [2] Disruption & Risk Sensing    |   +-------------------------------+
+  |      (NetworkX Cascade + Weather) |
+  |                |                  |
+  |                v                  |
+  |  [3] Route & Allocation Solver    |<--------+ (Constraint Relaxation
+  |      (OR-Tools MILP: 3 Pareto     |         |  / Negotiation Loop,
+  |       Plans: Cost/Balanced/SLA)   |         |  Max 3 Iterations)
+  |                |                  |         |
+  |                v                  |         |
+  |  [4] Procurement & Execution      |---------+
+  |      Coordinator (Negotiation +   |
+  |      Supplier Comms + Directives) |
+  |                |                  |
+  |                v                  |
+  |  [5] Critic & Guardrail Verifier  |---------+ (Rejects infeasible,
+  |      (Math/Stock/Budget/SLA Audit)|           negative stock, or
+  |                |                  |           MOQ breaches)
+  |                v                  |
+  |  [6] Closed-Loop Plan Executor    |---> Writes real Transfer Orders,
+  |      (Commits Directives + KPIs)  |     Rerouted Shipments, Reorders,
+  +-----------------------------------+     Supplier Drafts & Audit Logs
+
+B. DETAILED RESPONSIBILITIES & TOOLS OF ALL 5 SPECIALIZED AGENTS
+----------------------------------------------------------------
+
+1. AGENT 1 — DEMAND & INVENTORY FORECASTING AGENT
+   Role      : Monitors multi-warehouse SKU consumption velocities, detects
+               imminent stockouts or overstock, and quantifies safety stock
+               and reorder urgency across the entire network.
+   Tools     :
+     - `fetch_network_inventory_and_orders(business_id)`
+     - `run_ets_demand_forecast(sku_history, horizon_days)` (statsmodels / sklearn)
+     - `compute_safety_stock_and_rop(daily_mean, daily_std, lead_time_days, service_level=0.95)`
+       Formula: SafetyStock = Z * sigma_d * sqrt(L), ROP = (d_bar * L) + SafetyStock
+     - `detect_stockout_and_overstock_horizons(inventory, forecasts)`
+   Outputs   : Per-SKU `projectedDemand30d`, `stockoutHorizonDays`, `safetyStock`,
+               `reorderQty`, `urgencyScore (0-100)`, and `bufferDeficit` per warehouse.
+
+2. AGENT 2 — DISRUPTION & RISK SENSING AGENT
+   Role      : Ingests internal telemetry (delayed shipments, open disputes,
+               supplier rejection rates, warehouse saturation) + live/simulated
+               external disruption signals (highway blockade, port congestion,
+               severe weather via Open-Meteo API, supplier outage, demand surge)
+               and computes CASCADING MULTI-TIER IMPACT across the supply graph.
+   Tools     :
+     - `build_supply_network_graph(suppliers, warehouses, carriers, hubs)` (NetworkX)
+     - `fetch_weather_risk_signals(city_coords)` (free Open-Meteo API, optional)
+     - `simulate_cascading_blast_radius(graph, disruption_events)`
+       -> Propagates Tier-1 supplier delay to Tier-2 warehouse stockout to
+          Tier-3 customer SLA breach with quantified `atRiskOrders` and
+          `baselineDelayDays` / `baselineFillRate`.
+   Outputs   : Ranked `DisruptionRiskReport` with affected nodes, blocked edges,
+               effective lead-time multipliers, capacity reductions, and
+               baseline (do-nothing) KPI projections.
+
+3. AGENT 3 — ROUTE & ALLOCATION OPTIMIZATION AGENT (SOLVER AGENT)
+   Role      : Formulates and solves a multi-constraint Mixed-Integer Linear
+               Program (MILP) using Google OR-Tools across all active suppliers,
+               warehouses, carriers, and transport modes (Standard Road, Express
+               Road, Inter-Warehouse Transfer, Secondary Supplier).
+   Tools     :
+     - `solve_pareto_allocation_milp(network_graph, demand_deficits, disruptions, budget_cap, sla_target)`
+       Decision Variables:
+         * `x[s, w, p]` = quantity procured from supplier `s` to warehouse `w`
+         * `t[w1, w2, p]` = cross-warehouse transfer quantity from `w1` to `w2`
+         * `y[c, m, route]` = carrier `c` & mode `m` assignment (binary + flow)
+         * `u[h, p]` = unmet demand (slack variable heavily penalized in SLA mode)
+       Hard Constraints:
+         * Supply capacity & MOQ constraints (binary activation for MOQ)
+         * Warehouse storage capacity & non-negative available stock
+         * Carrier vehicle capacity & blocked corridor exclusion
+         * Lead-time <= SLA deadline (for Max-SLA mode)
+       Generates 3 Pareto-Optimal Candidate Plans:
+         * Plan A (Min-Cost)    : Weight(Cost=0.80, Latency=0.10, Unmet=0.10)
+         * Plan B (Balanced)    : Weight(Cost=0.35, Latency=0.30, Unmet=0.35)
+         * Plan C (Max-SLA)     : Weight(Cost=0.10, Latency=0.40, Unmet=0.50)
+     - `compute_shortest_viable_routes(graph, blocked_edges)` (NetworkX Dijkstra)
+   Outputs   : 3 mathematically verified candidate plans with exact INR cost,
+               delivery days, delay recovery days, fill rate %, SLA compliance %,
+               route hops, and warehouse transfer matrix.
+
+4. AGENT 4 — PROCUREMENT & EXECUTION COORDINATOR AGENT
+   Role      : Evaluates the 3 solver plans against business policies (budget
+               headroom, SLA penalties, supplier reliability), conducts
+               STRUCTURED NEGOTIATION with Agent 3 when a plan violates cost
+               or SLA bounds, and compiles executable directives + supplier
+               communication schedules.
+   Tools     :
+     - `evaluate_cost_vs_sla_tradeoffs(plans, baseline_kpis, budget_limit, sla_penalty_per_day)`
+     - `send_negotiation_counterproposal(target_agent="route_allocation", constraints_patch)`
+       Example Negotiation Loop:
+         Round 1: Solver proposes Plan C (Express Freight, +₹42,000, 99% SLA).
+         Coordinator: "Cost exceeds ₹30,000 disruption budget cap by ₹12,000.
+                       Request split-allocation: 60% cross-warehouse transfer
+                       from Pune Hub + 40% Express from Supplier B."
+         Round 2: Solver re-solves with split constraint -> produces Plan B+
+                  (+₹18,500 cost, 96.5% SLA, 3.2 days delay recovered).
+         Coordinator: "Accepted — saves ₹23,500 vs Express while meeting
+                       >=95% SLA target."
+     - `draft_dispatch_and_transfer_directives(selected_plan)`
+     - `draft_supplier_and_carrier_communications(selected_plan)` (structured
+       schedules with timestamps, recipient business, PO/Transfer ref, message).
+   Outputs   : Recommended plan, full Pareto trade-off matrix, negotiation
+               transcript, structured Dispatch/Transfer/Reorder directives, and
+               supplier communication schedule.
+
+5. AGENT 5 — CRITIC & GUARDRAIL VERIFIER AGENT (SELF-VERIFICATION & RECOVERY)
+   Role      : Independent safety & feasibility auditor (matching the Booklet
+               Page 1 "CRITIC & RECOVERY" box). Never generates plans; only
+               audits them before human approval or auto-execution.
+   Deterministic Checks:
+     - Zero negative stock across all warehouses after proposed transfers.
+     - Every reorder quantity satisfies `MOQ <= qty <= supplier.availableQuantity`.
+     - Every assigned carrier vehicle has `load <= vehicle.capacity`.
+     - No route uses a disrupted/blocked edge.
+     - Every numerical claim in the LLM explanation matches solver outputs
+       within 0.1% tolerance (ZERO numerical hallucination!).
+     - Cost increase above configurable auto-approve threshold (e.g. ₹25,000)
+       forces `requires_human_approval = True`.
+   Recovery Policy:
+     - If ANY check fails -> logs exact violation, increments `retry_count`,
+       and routes back to Agent 3/4 with explicit error feedback (up to 3
+       self-healing iterations). If still infeasible after 3 retries -> falls
+       back gracefully to partial fulfillment + human escalation alert.
+
+C. SHARED LANGGRAPH STATE & EXECUTION LOG SCHEMA
+------------------------------------------------
+Every autonomous run creates one Firestore document in `agentRuns/{runId}`:
+  {
+    "runId": "run_20261219_143022_a1b2",
+    "businessId": "biz-kaveri",
+    "triggeredByUserId": "<uid>",
+    "mode": "human_in_the_loop" | "autonomous_within_guardrails",
+    "status": "running" | "awaiting_approval" | "executed" | "failed" | "recovered",
+    "scenario": {
+      "scenarioId": "cascade_highway_and_surge",
+      "title": "NH-48 Corridor Closure + 50% Cotton Demand Surge",
+      "injectedDisruptions": [ ... ]
+    },
+    "baselineKpis": {
+      "totalCostInr": 248000,
+      "fillRatePercent": 64.0,
+      "slaCompliancePercent": 58.0,
+      "avgDeliveryDays": 6.8,
+      "stockoutSkuCount": 3
+    },
+    "optimizedKpis": {
+      "totalCostInr": 219500,
+      "fillRatePercent": 96.5,
+      "slaCompliancePercent": 94.0,
+      "avgDeliveryDays": 2.9,
+      "delayRecoveredDays": 3.9,
+      "stockoutSkuCount": 0
+    },
+    "paretoPlans": [ /* Plan A (Min-Cost), Plan B (Balanced), Plan C (Max-SLA) */ ],
+    "selectedPlanId": "plan_balanced",
+    "negotiationMessages": [
+      { "round": 1, "from": "route_allocation", "to": "procurement_execution", "message": "...", "timestamp": "..." },
+      { "round": 2, "from": "procurement_execution", "to": "route_allocation", "message": "...", "timestamp": "..." }
+    ],
+    "executionLogs": [
+      {
+        "step": 1,
+        "agent": "demand_forecasting",
+        "phase": "tool_call" | "thought" | "decision" | "negotiation" | "critic_check" | "recovery" | "execution",
+        "summary": "ETS forecast flagged Raw Cotton stockout in 4.2 days at Surat Depot",
+        "toolName": "run_ets_demand_forecast",
+        "durationMs": 142,
+        "status": "ok" | "retry" | "flagged",
+        "payload": { ... },
+        "timestamp": "2026-12-19T14:30:22.410Z"
+      }
+    ],
+    "directives": {
+      "transferOrders": [ ... ],
+      "procurementReorders": [ ... ],
+      "reroutedShipments": [ ... ],
+      "supplierCommunications": [ ... ]
+    },
+    "criticReport": {
+      "passed": true,
+      "retriesUsed": 1,
+      "checks": [
+        { "name": "non_negative_inventory", "passed": true },
+        { "name": "moq_and_capacity_bounds", "passed": true },
+        { "name": "blocked_corridor_avoidance", "passed": true },
+        { "name": "numeric_grounding_audit", "passed": true }
+      ]
+    },
+    "committedRecordIds": {
+      "orderIds": [ ... ],
+      "shipmentIds": [ ... ],
+      "notificationIds": [ ... ]
+    },
+    "createdAt": "<Timestamp>",
+    "updatedAt": "<Timestamp>"
+  }
+
+
+================================================================================
+5. ANDROID APP UX & SCREEN ARCHITECTURE (BUILT FOR MAXIMUM DEMO IMPACT)
+================================================================================
+
+Refocus the Android app so the **Autonomous Supply Chain Control Tower** is the
+centerpiece (first thing judges see!), while keeping the operational ERP
+screens (Orders, Inventory, Shipments, Marketplace) as the live data layer
+mutated by the agents.
+
+Recommended 5 Bottom Tabs on Android:
+-------------------------------------
+  Tab 1: CONTROL TOWER (Home / Executive Command Center)
+    - Live KPI Strip: Fill Rate %, On-Time SLA %, Total Cost (₹), Active Risks.
+    - Before-vs-After AI Optimization Impact Card (e.g., "+32.5% Fill Rate,
+      3.9d Delay Recovered, ₹28,500 Saved").
+    - Prominent Primary CTA: "Launch Autonomous Optimization" & "Inject
+      Disruption Scenario".
+    - Latest Active Agent Run status pill (tap to watch live execution stream).
+    - Quick role switcher (Buyer / Manufacturer / Warehouse / Transporter /
+      Supplier) & Notifications bell.
+
+  Tab 2: NETWORK & SIMULATOR (Multi-Tier Topology + Disruption Injector)
+    - Interactive Multi-Tier Supply Chain Map (SVG Topology Graph + Corridor
+      View): Suppliers (Rajkot, Nagpur, Warangal) -> Warehouses (Surat, Pune,
+      Bengaluru) -> Carriers -> Demand Hubs (Delhi NCR, Surat).
+    - Color-coded live node health (Green = Healthy, Amber = Low Buffer,
+      Red = Disrupted / Blocked Edge, Dashed Green = AI Rerouted Path).
+    - Tap any node to inspect live stock, lead time, capacity, and active
+      disruptions.
+    - One-Tap Disruption Scenario Presets for Live Judging Demo:
+        1. "NH-48 Highway Blockade + 50% Demand Surge" (Cascading 3-tier shock)
+        2. "Primary Supplier Breakdown (Saurashtra Cotton Offline 7d)"
+        3. "Warehouse Saturation & Carrier Shortage (Surat Hub)"
+        4. "Custom Disruption Builder" (pick node/route, delay days, surge %,
+           budget cap, SLA target -> hit "Run Multi-Agent Pipeline").
+
+  Tab 3: AGENT STUDIO (Live Multi-Agent Trace, Negotiation & Cost-vs-SLA)
+    - Real-Time Animated Agent Pipeline Bar:
+      [Forecast] -> [Risk] -> [OR-Tools Solver] <-> [Negotiator] -> [Critic]
+    - Live Execution Log Stream (auto-updating via Firestore `onSnapshot`):
+      Shows timestamped agent thoughts, tool invocations, solver runtime (ms),
+      inter-agent negotiation messages, Critic guardrail checks, and any
+      self-healing retry loops!
+    - Cost vs. SLA Pareto Trade-Off Comparison Cards:
+      Swipe/compare Plan A (Min Cost), Plan B (Balanced - Recommended), and
+      Plan C (Max SLA) with visual comparison bars for Cost (₹), Delivery
+      Latency (days), Fill Rate (%), SLA Compliance (%), and Risk Level.
+    - One-Tap Action Footer:
+        * "Approve & Execute Plan" -> calls `POST /api/v1/runs/{runId}/execute`
+          -> backend commits REAL Transfer Orders, Purchase Reorders, Rerouted
+          Shipments, and Supplier Communication Alerts into Firestore!
+        * Toggle: "Auto-Execute when Critic passes & Cost <= ₹25,000".
+
+  Tab 4: OPERATIONS (Orders, Shipments & Inventory — Live Mutated State)
+    - Segmented switcher: [Orders] | [Shipments] | [Inventory] | [Directives]
+    - Judges immediately see the NEW Transfer Orders, Purchase Orders, and
+      Rerouted Shipments that the AI agents JUST created in Firestore (badged
+      with "Created by SupplySync AI Run #...").
+    - Preserves all existing verified workflows: locked order snapshots,
+      additive inventory ledger (`Available = Physical - Reserved`), multi-stage
+      shipment timeline, 3-way verification, and discrepancy reporting.
+
+  Tab 5: AUDIT & SETTINGS (Telemetry Replay, Network Directory & Profile)
+    - Complete Auditable Decision History (all past `agentRuns` with Critic
+      verdicts, negotiation transcripts, and KPI deltas).
+    - Exportable JSON Audit Summary (Share sheet on Android via `expo-sharing`
+      or clipboard copy).
+    - Network Directory (Marketplace, Warehouses, Transporters) & Settings.
+
+
+================================================================================
+6. BACKEND API DESIGN (FASTAPI + LANGGRAPH + OR-TOOLS)
+================================================================================
+
+Modular Directory Structure for `ai_backend/app/`:
+--------------------------------------------------
+  ai_backend/
+    Dockerfile                        # One-click deploy to Render / Cloud Run
+    requirements.txt                  # fastapi, langgraph, google-genai/groq,
+                                      # ortools, networkx, statsmodels,
+                                      # scikit-learn, pandas, firebase-admin
+    app/
+      main.py                         # FastAPI app + CORS + health + routers
+      core/
+        config.py                     # Env settings, LLM provider, guardrails
+        firebase.py                   # Firebase Admin SDK + JWT & RBAC check
+        llm.py                        # Structured LLM client (Gemini/Groq) +
+                                      # deterministic fallback engine
+      graph/
+        state.py                      # Typed SupplyChainAgentState (Pydantic)
+        workflow.py                   # LangGraph StateGraph with cyclic
+                                      # negotiation & critic-recovery edges
+        logger.py                     # Real-time Firestore `agentRuns` writer
+      agents/
+        demand_forecasting.py         # Agent 1: ETS/LR + ROP + Safety Stock
+        disruption_risk.py            # Agent 2: NetworkX cascade + weather
+        route_allocation.py           # Agent 3: OR-Tools MILP 3-plan Pareto
+        procurement_execution.py      # Agent 4: Negotiation + Directives + Comms
+        critic_verifier.py            # Agent 5: Feasibility + Grounding + Guardrails
+      tools/
+        network_graph.py              # Multi-tier NetworkX DiGraph builder
+        milp_solver.py                # Google OR-Tools CBC/GLOP multi-objective
+                                      # MILP solver (Cost / Balanced / SLA)
+        kpi_simulator.py              # Baseline vs Optimized KPI calculator
+        weather_feed.py               # Free Open-Meteo weather disruption tool
+        directive_executor.py         # Commits approved plan to Firestore
+                                      # (orders, shipments, notifications, audit)
+      schemas/
+        run_schemas.py                # Strict Pydantic v2 input/output schemas
+      tests/
+        test_agents.py                # Unit tests for all 5 agents
+        test_milp_solver.py           # Mathematical feasibility & MOQ tests
+        test_cascading_scenarios.py   # 5 end-to-end cascading disruption
+                                      # benchmarks proving KPI improvement!
+
+Core REST API Endpoints:
+------------------------
+  GET  /health
+       -> Status, solver readiness, LLM mode (live/fallback), Firebase status.
+  GET  /api/v1/scenarios
+       -> Returns preset cascading disruption scenarios for the Android app.
+  POST /api/v1/runs/start
+       -> Launches the full 5-agent LangGraph pipeline asynchronously (or sync
+          with incremental Firestore writes to `agentRuns/{runId}`), returning
+          `runId` immediately so Android subscribes via `onSnapshot` and watches
+          every agent step stream live!
+  GET  /api/v1/runs/{run_id}
+       -> Full run state, Pareto plans, negotiation transcript, Critic report,
+          and execution logs.
+  POST /api/v1/runs/{run_id}/execute
+       -> Commits the selected Pareto plan (Plan A / B / C) into live Firestore
+          (`orders`, `shipments`, `shipmentEvents`, `notifications`, `auditLogs`,
+          `kpiSnapshots`), updates `agentRuns/{runId}.status = "executed"`, and
+          returns created record IDs + updated KPIs.
+  GET  /api/v1/network/{business_id}
+       -> Returns computed multi-tier supply graph nodes, edges, current buffers,
+          and live risk heatmap for Android rendering.
+  POST /api/v1/benchmark/run
+       -> Runs automated multi-scenario benchmark (Baseline vs. AI Control Tower)
+          returning verifiable KPI improvement table for documentation & demo.
+
+
+================================================================================
+7. QUANTIFIABLE KPI FORMULAS & BENCHMARKING (FOR EVALUATION PROOF)
+================================================================================
+
+To score top marks on PS-05 Evaluation ("Measurable improvement in simulated
+KPIs: cost, fill rate, delay recovery"), compute and display these exact
+formulas on BOTH the Android dashboard and automated test reports:
+
+  1. Fill Rate (%)
+     = (Total Fulfilled Quantity / Total Demanded Quantity) * 100
+
+  2. On-Time SLA Compliance (%)
+     = (Orders Delivered Within Required SLA Date / Total Active Orders) * 100
+
+  3. Delay Recovery (Days)
+     = Baseline Projected Delay (Do-Nothing) - Optimized Plan Delay
+
+  4. Total Landed Logistics & Disruption Cost (₹)
+     = Procurement Cost + Freight Cost + Inter-Warehouse Transfer Cost
+       + SLA Penalty Cost (₹/day * late_days * order_value_factor)
+       + Stockout Penalty Cost
+
+  5. Cost Avoidance / Net Savings (₹ & %)
+     = Baseline Total Cost (incl. SLA & stockout penalties) - Optimized Cost
+
+  6. Stockout Prevention Count
+     = Baseline Stockout SKUs (next 30d) - Optimized Stockout SKUs
+
+5 Benchmark Cascading Scenarios to Validate Automatically in `pytest`:
+  - Scenario 1: Primary Corridor Blockade (Rajkot->Surat) + 50% Cotton Surge
+  - Scenario 2: Tier-1 Supplier Breakdown (7-day outage) + Tight Budget Cap
+  - Scenario 3: Warehouse Saturation (Surat >95%) + Peak Retail Demand
+  - Scenario 4: Dual Carrier Delay + Infeasible Single-Source Constraint
+                (specifically proves Critic detection + self-healing split-order
+                 recovery loop!)
+  - Scenario 5: Overstock & Slow-Moving Inventory Rebalancing across 4 Hubs
+
+
+================================================================================
+8. ANDROID BUILD, PACKAGING & DEPLOYMENT GUIDE (BEST PRACTICES)
+================================================================================
+
+To deliver a truly polished, installable Android app (no broken localhost URLs):
+
+  1. Cloud-Deploy the Python Agentic Backend:
+     - Add `ai_backend/Dockerfile` (Python 3.11-slim + uvicorn on `$PORT`).
+     - Deploy free on Render / Railway / Google Cloud Run.
+     - Store Firebase service account JSON as a secret environment variable
+       (`FIREBASE_SERVICE_ACCOUNT_JSON`) — NEVER commit to Git.
+     - Store `GEMINI_API_KEY` (or `GROQ_API_KEY`) as a secret env var.
+
+  2. Point Android App to the Live HTTPS Backend:
+     - Set `EXPO_PUBLIC_AI_API_URL=https://<your-deployed-backend-url>` in `.env`
+       (and EAS build profile env).
+     - Keep `EXPO_PUBLIC_FIREBASE_*` pointing to `supplysyncai-fb81d`.
+
+  3. Deploy Hardened Firestore Rules & Indexes:
+     - Update `firestore.rules` (using `firestore-rules-author` subagent) to
+       add read/write rules for `agentRuns`, `disruptionScenarios`, and
+       `kpiSnapshots` (client read-only for `agentRuns` created by Admin SDK;
+       authenticated business members only).
+     - Run: `firebase deploy --only firestore:rules,firestore:indexes`
+
+  4. Build an Installable Android APK:
+     - Configure `eas.json` with a `preview` profile (`"buildType": "apk"`):
+       {
+         "build": {
+           "preview": {
+             "android": { "buildType": "apk" }
+           }
+         }
+       }
+     - Run: `npx eas-cli@latest build -p android --profile preview`
+     - Download the resulting `.apk` -> install directly on any Android device
+       for screen recording and judge distribution!
+     - (Alternative local build if Android Studio SDK is installed:
+        `npx expo prebuild --platform android` -> `cd android && ./gradlew assembleRelease`.)
+
+
+================================================================================
+9. PHASED IMPLEMENTATION ROADMAP (PRIORITY ORDER)
+================================================================================
+
+PHASE 1 — AGENTIC BACKEND CORE (HIGHEST JUDGING WEIGHT: 55% OF SCORE)
+  Step 1.1: Upgrade `ai_backend/requirements.txt` (add `langgraph`,
+            `langchain-core`, `google-genai` or `groq`, `httpx`, `pytest`).
+  Step 1.2: Implement `tools/network_graph.py` (NetworkX multi-tier DiGraph
+            built from live Firestore businesses/warehouses/transporters/orders)
+            and `tools/milp_solver.py` (Google OR-Tools CBC MILP generating 3
+            Pareto plans: Min-Cost, Balanced, Max-SLA).
+  Step 1.3: Implement `tools/kpi_simulator.py` (Baseline vs. Optimized KPI
+            metrics + 5 cascading disruption presets).
+  Step 1.4: Implement all 5 agents (`demand_forecasting.py`,
+            `disruption_risk.py`, `route_allocation.py`,
+            `procurement_execution.py`, `critic_verifier.py`) + `core/llm.py`
+            (Gemini/Groq structured reasoning with deterministic fallback).
+  Step 1.5: Wire `graph/workflow.py` (LangGraph cyclic StateGraph with
+            negotiation loop + Critic self-healing retry loop + real-time
+            Firestore `agentRuns` step logger).
+  Step 1.6: Implement `tools/directive_executor.py` so `POST /runs/{id}/execute`
+            writes real Transfer Orders, Reorders, Rerouted Shipments, and
+            Supplier Communications into Firestore.
+  Step 1.7: Add comprehensive unit + 5-scenario cascading benchmark tests
+            (`pytest`) and verify 100% pass rate.
+
+PHASE 2 — FIRESTORE RULES & CLOUD DEPLOYMENT
+  Step 2.1: Extend `firestore.rules` & `firestore.indexes.json` for `agentRuns`,
+            `disruptionScenarios`, and `kpiSnapshots`; deploy to Firebase.
+  Step 2.2: Add `ai_backend/Dockerfile` and deploy backend to Render/Cloud Run.
+  Step 2.3: Verify `/health` and end-to-end `/api/v1/runs/start` over HTTPS.
+
+PHASE 3 — ANDROID APP CONTROL TOWER UPGRADE
+  Step 3.1: Add `src/services/firebase/agentRunService.ts` (`onSnapshot` on
+            `agentRuns` + REST calls to `/runs/start`, `/runs/{id}/execute`,
+            `/network/{businessId}`, `/scenarios`).
+  Step 3.2: Upgrade `useAppStore.ts` to sync live `agentRuns`, `kpiSnapshots`,
+            and `networkGraph` from Firestore/FastAPI (removing hardcoded mock
+            AI arrays when connected!).
+  Step 3.3: Build/Upgrade Android Control Tower screens:
+            - Live Command Center (Before/After KPI dashboard)
+            - Interactive Multi-Tier Network Graph + Disruption Simulator
+            - Live Multi-Agent Execution & Negotiation Stream Screen
+            - Cost vs. SLA Pareto Trade-Off Comparison & 1-Tap Execute Screen
+            - Auditable Decision & Execution Log Replay Screen
+  Step 3.4: Run `npx tsc --noEmit`, test full end-to-end flow on Android
+            device/emulator, and verify real Firestore mutations appear live in
+            Orders, Shipments, Inventory, and Notifications.
+
+PHASE 4 — ANDROID APK BUILD & MANDATORY 10 DELIVERABLES
+  Step 4.1: Build standalone Android `.apk` via EAS Build (`preview` profile).
+  Step 4.2: Generate high-resolution System Architecture Diagram & Agent
+            Workflow Sequence Diagram (Mermaid / PNG).
+  Step 4.3: Write polished root `README.md`, installation guide, problem-solving
+            narrative, and known limitations document.
+  Step 4.4: Capture crisp Android screenshots + record 3–5 minute live demo
+            video showing disruption injection -> live agent negotiation ->
+            Critic self-healing -> Cost-vs-SLA comparison -> 1-tap execution ->
+            live updated Orders/Shipments/KPIs on Android.
+
+
+================================================================================
+10. GUARDRAILS, RELIABILITY & ERROR RECOVERY CHECKLIST
+================================================================================
+
+  [x] Deterministic Math Grounding:
+      LLM never invents costs, quantities, or lead times—OR-Tools & pandas
+      compute all numbers; Critic verifies LLM summaries against solver outputs.
+  [x] Solver Infeasibility Recovery:
+      If MILP is infeasible under strict budget/SLA/capacity constraints,
+      Critic triggers an automatic constraint-relaxation retry (split orders
+      across multiple warehouses/suppliers or allow partial fulfillment +
+      backorder alert) with full recovery trace logged.
+  [x] LLM API Outage / Rate-Limit Resilience:
+      Structured deterministic fallback guarantees 100% uptime during live
+      judging even without external LLM API availability.
+  [x] Transactional Stock & Permission Safety:
+      Firebase Admin SDK executes directives atomically while enforcing
+      `businessMemberships` RBAC, `MOQ <= qty <= available`, and non-negative
+      inventory invariants.
+  [x] Human-in-the-Loop Escalation Policy:
+      Directives exceeding configurable cost threshold (e.g., ₹25,000) or
+      triggering critical SLA trade-offs pause in `awaiting_approval` until
+      approved on the Android app; low-risk optimizations can auto-execute.
+  [x] Zero Hardcoded Secrets:
+      All keys (`.env`, `service-account.json`, LLM keys) stay strictly
+      gitignored with `.env.example` templates provided.
+
+
+================================================================================
+11. WINNING 3-MINUTE LIVE ANDROID DEMO SCRIPT (FOR VIDEO & JUDGES)
+================================================================================
+
+  0:00–0:30 | Problem & Network Overview
+    - Open installed SupplySync AI Android APK.
+    - Show Command Center KPIs & Multi-Tier Network Graph (Suppliers ->
+      Warehouses -> Carriers -> Hubs) populated from live Cloud Firestore.
+
+  0:30–1:15 | Live Cascading Disruption Injection
+    - Open Disruption Simulator tab -> select "NH-48 Corridor Closure + 50%
+      Cotton Demand Surge" (set Budget Cap = ₹30,000, Target SLA = 95%).
+    - Tap "Run Autonomous Agents".
+
+  1:15–2:00 | Live Multi-Agent Orchestration, Negotiation & Self-Healing
+    - Watch real-time `onSnapshot` Agent Studio feed:
+      1. Demand Forecast Agent runs `statsmodels` ETS -> flags 4.2-day stockout.
+      2. Risk Sensing Agent propagates cascade on NetworkX graph -> shows
+         baseline Fill Rate dropping to 64% and 6.8d delay.
+      3. OR-Tools MILP Solver computes 3 Pareto plans (Min-Cost, Balanced,
+         Max-SLA).
+      4. Procurement Coordinator negotiates with Solver when Max-SLA breaches
+         budget cap -> Solver re-optimizes with split cross-warehouse transfer.
+      5. Critic Agent runs 4 mathematical/guardrail checks -> PASS (1 recovery
+         iteration logged with millisecond timestamps).
+
+  2:00–2:40 | Cost vs. SLA Trade-Off Studio & Closed-Loop Execution
+    - Swipe across Min-Cost vs. Balanced vs. Max-SLA trade-off charts.
+    - Tap "Approve & Execute Balanced Plan".
+    - Switch to Operations tab -> show the newly generated Inter-Warehouse
+      Transfer Order, Supplier Reorder, Rerouted Shipment, and Supplier
+      Communication Schedule live in Firestore!
+
+  2:40–3:00 | KPI Recovery Proof & Audit Trail
+    - Return to Command Center: Fill Rate recovered from 64% -> 96.5%, SLA
+      from 58% -> 94%, 3.9 days delay recovered.
+    - Open Audit Log showing complete timestamped agent execution trace.
+
+
+================================================================================
+12. MANDATORY 10 HACKATHON DELIVERABLES CHECKLIST (BOOKLET SECTION 05)
+================================================================================
+
+  [ ] 1. Complete Source Code (Android Expo app + FastAPI/LangGraph backend)
+  [ ] 2. Project Documentation (technical architecture, agent specs, solver math)
+  [ ] 3. High-Res System Architecture Diagram (Android <-> FastAPI <-> Firestore)
+  [ ] 4. High-Res Agent Workflow Diagram (5-agent LangGraph cyclic negotiation)
+  [ ] 5. Root README.md (PS-05 summary, stack, attributions, repo layout)
+  [ ] 6. Reproducible Installation & Execution Guide (Android APK + Backend)
+  [ ] 7. Working Project Demonstration Video (live Android run + logs)
+  [ ] 8. High-Clarity Android Application Screenshots (all 5 core views)
+  [ ] 9. Problem-Solving Explanation (why Neuro-Symbolic Multi-Agent solves PS-05)
+  [ ] 10. Known Limitations & Future Improvements (honest disclosure: simulated
+          corridor speeds, no paid live GPS/ERP webhooks, free-tier cold starts)
+
+================================================================================
+END OF REPORT
+================================================================================

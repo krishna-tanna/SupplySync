@@ -1,0 +1,34 @@
+# Render Blueprint for SupplySync AI Control Tower (PS-05)
+# Deploy via Render Dashboard -> New -> Blueprint and connect your GitHub repo.
+# Render will automatically prompt for the two secret env vars marked `sync: false`.
+
+services:
+  - type: web
+    name: supplysync-ai-backend
+    runtime: docker
+    rootDir: ai_backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    autoDeploy: true
+    healthCheckPath: /health
+    envVars:
+      - key: LLM_PROVIDER
+        value: groq
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: GROQ_API_KEY
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        value: supplysyncai-fb81d
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: CORS_ALLOW_ORIGINS
+        value: "*"
+      - key: AI_AUTO_EXECUTE_COST_LIMIT_INR
+        value: "25000"
+      - key: AI_MAX_NEGOTIATION_ROUNDS
+        value: "2"
+      - key: AI_MAX_CRITIC_RETRIES
+        value: "3"
+      - key: AI_ALLOW_LOCAL_DEV_AUTH
+        value: "false"
