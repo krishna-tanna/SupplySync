@@ -241,6 +241,13 @@ export function mapOrderDocToUi(doc: OrderDoc): Order {
     destinationWarehouseId: doc.destinationWarehouseId ?? undefined,
     transporterBusinessId: doc.transporterBusinessId ?? undefined,
     transporterName: doc.transporterName ?? undefined,
+    vehicleId: doc.vehicleId ?? undefined,
+    vehicleLabel: doc.vehicleLabel ?? undefined,
+    pickupDate: doc.pickupDate ?? undefined,
+    pickupTime: doc.pickupTime ?? undefined,
+    totalWeight: doc.totalWeight ?? undefined,
+    weightUnit: doc.weightUnit ?? undefined,
+    transportStatus: doc.transportStatus ?? undefined,
     status: canonicalOrderStatusToUi(doc.orderStatus),
     item: {
       productName: doc.productNameSnapshot,
@@ -383,11 +390,30 @@ export function mapShipmentDocToUi(
     currentLocation: doc.currentLocationLabel ?? doc.pickupLocation.label,
     latestUpdate: doc.latestUpdate ?? 'Shipment registered in Firestore.',
     assignedTransporterName: doc.assignedTransporterName ?? 'Unassigned',
+    requestedTransporterBusinessId: doc.requestedTransporterBusinessId ?? undefined,
+    transporterId: doc.transporterId ?? undefined,
+    vehicleId: doc.vehicleId ?? undefined,
     vehicleLabel:
-      doc.vehicleType && doc.vehicleNumber
+      doc.vehicleLabel ??
+      (doc.vehicleType && doc.vehicleNumber
         ? `${doc.vehicleType} · ${doc.vehicleNumber}`
-        : doc.vehicleType ?? 'Pending vehicle assignment',
+        : doc.vehicleType ?? 'Pending vehicle assignment'),
     driverName: doc.driverName ?? 'To be assigned',
+    pickupDate: doc.pickupDate ?? undefined,
+    pickupTime: doc.pickupTime ?? undefined,
+    totalWeight: doc.totalWeight ?? undefined,
+    weightUnit: doc.weightUnit ?? undefined,
+    transportStatus: doc.transportStatus ?? undefined,
+    billNumber: doc.billNumber ?? undefined,
+    orderedQuantity: doc.orderedQuantity ?? undefined,
+    dispatchedQuantity: doc.dispatchedQuantity ?? undefined,
+    dispatchDate: doc.dispatchDate ?? undefined,
+    dispatchTime: doc.dispatchTime ?? undefined,
+    dispatchRemarks: doc.dispatchRemarks ?? undefined,
+    receivedQuantity: doc.receivedQuantity ?? undefined,
+    receiptOutcome: doc.receiptOutcome ?? undefined,
+    receivedAt: doc.receivedAt ?? undefined,
+    discrepancyFlag: Boolean(doc.discrepancyFlag),
     estimatedArrival: doc.estimatedDeliveryTime
       ? toIsoString(doc.estimatedDeliveryTime).split('T')[0]
       : 'TBD',

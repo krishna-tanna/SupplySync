@@ -39,13 +39,13 @@ export function StartJourneyScreen({ navigation }: any) {
 
   // Purchase state
   const [pStep, setPStep] = useState<1 | 2 | 3>(1);
-  const [pProduct, setPProduct] = useState('cotton');
-  const [pQty, setPQty] = useState('100');
-  const [pUnit, setPUnit] = useState<MeasurementUnit>('kg');
-  const [pBudget, setPBudget] = useState('2500');
+  const [pProduct, setPProduct] = useState('');
+  const [pQty, setPQty] = useState('10');
+  const [pUnit, setPUnit] = useState<MeasurementUnit>('bags');
+  const [pBudget, setPBudget] = useState('');
   const [pDate, setPDate] = useState('2026-12-28');
   const [pLocation, setPLocation] = useState(
-    currentBiz ? `${currentBiz.city}, ${currentBiz.state}` : 'Surat, Gujarat'
+    currentBiz ? `${currentBiz.address}, ${currentBiz.city}` : 'Indira Circle, Rajkot'
   );
   const [pNotes, setPNotes] = useState('');
   const [selectedListing, setSelectedListing] = useState<ProductListing | null>(null);
@@ -63,11 +63,11 @@ export function StartJourneyScreen({ navigation }: any) {
   // Transfer state
   const [tSourceWhId, setTSourceWhId] = useState<string>(warehouses[0]?.id || '');
   const [tDestWhId, setTDestWhId] = useState<string>(warehouses[1]?.id || warehouses[0]?.id || '');
-  const [tProduct, setTProduct] = useState('Unbleached Grey Cotton Fabric');
-  const [tQty, setTQty] = useState('150');
-  const [tUnit, setTUnit] = useState<MeasurementUnit>('kg');
+  const [tProduct, setTProduct] = useState(listings[0]?.name || '');
+  const [tQty, setTQty] = useState('10');
+  const [tUnit, setTUnit] = useState<MeasurementUnit>(listings[0]?.unit || 'bags');
   const [tTransporterName, setTTransporterName] = useState(
-    transporters[0]?.businessName || 'DeshLine Freight & Logistics'
+    transporters[0]?.businessName || 'xyz Transport Services'
   );
   const [tDate, setTDate] = useState('2026-12-25');
 

@@ -332,6 +332,13 @@ export interface OrderDoc {
   destinationWarehouseId?: string | null;
   transporterBusinessId?: string | null;
   transporterName?: string | null;
+  vehicleId?: string | null;
+  vehicleLabel?: string | null;
+  pickupDate?: string | null;
+  pickupTime?: string | null;
+  totalWeight?: number | null;
+  weightUnit?: string | null;
+  transportStatus?: 'none' | 'suggested' | 'requested' | 'accepted' | 'declined' | 'picked_up' | 'in_transit' | 'delivered' | null;
   buyerConfirmed?: boolean;
   supplierConfirmed?: boolean;
   isLocked?: boolean;
@@ -426,10 +433,28 @@ export interface ShipmentDoc {
   buyerBusinessId: string; // FK -> businesses.businessId
   supplierBusinessId: string; // FK -> businesses.businessId
   transporterId: string | null; // FK -> transporters.transporterId
+  requestedTransporterBusinessId?: string | null;
   currentResponsibleBusinessId: string | null; // FK -> businesses.businessId
+  vehicleId?: string | null;
+  vehicleLabel?: string | null;
   vehicleType: string | null;
   vehicleNumber: string | null;
   deliveryCharges: number | null;
+  pickupDate?: string | null;
+  pickupTime?: string | null;
+  totalWeight?: number | null;
+  weightUnit?: string | null;
+  transportStatus?: 'requested' | 'accepted' | 'declined' | 'picked_up' | 'in_transit' | 'delivered' | null;
+  billNumber?: string | null;
+  orderedQuantity?: number | null;
+  dispatchedQuantity?: number | null;
+  dispatchDate?: string | null;
+  dispatchTime?: string | null;
+  dispatchRemarks?: string | null;
+  receivedQuantity?: number | null;
+  receiptOutcome?: string | null;
+  receivedAt?: string | null;
+  discrepancyFlag?: boolean;
   pickupLocation: LocationMap;
   destinationLocation: LocationMap;
   estimatedDeliveryTime: FirestoreDate | null;

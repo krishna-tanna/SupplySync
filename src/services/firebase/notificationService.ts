@@ -12,6 +12,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -91,42 +92,78 @@ export async function notifyBusinessMembers(
   base: Omit<CreateNotificationInput, 'recipientUserId' | 'recipientBusinessId'>
 ): Promise<number> {
   const db = getFirebaseDb();
-  const q = query(
-    collection(db, COLLECTIONS.BUSINESS_MEMBERSHIPS),
-    where('businessId', '==', recipientBusinessId),
-    where('membershipStatus', '==', 'active')
-  );
-  const snap = await getDocs(q);
-  const recipients = snap.docs
-    .map((d) => (d.data() as BusinessMembershipDoc).userId)
-    .filter(Boolean);
+  const recipients: string[] = [];
+
+  try {
+    const q = query(
+      collection(db, COLLECTIONS.BUSINESS_MEMBERSHIPS),
+      where('businessId', '==', recipientBusinessId),
+      where('membershipStatus', '==', 'active')
+    );
+    const snap = await getDocs(q);
+    recipients.push(
+      ...snap.docs
+        .map((d) => (d.data() as BusinessMembershipDoc).userId)
+        .filter(Boolean)
+    );
+  } catch {
+    // Cross-business membership listing is blocked by security rules on Spark plan;
+    // fall back to reading the public business directory doc's `ownerUserId`.
+  }
 
   if (recipients.length === 0) {
-    // Fallback check: notify business owner if membership query returned empty
-    const bizSnap = await getDocs(
-      query(
-        collection(db, COLLECTIONS.BUSINESSES),
-        where('businessId', '==', recipientBusinessId),
-        limit(1)
-      )
-    );
-    if (!bizSnap.empty) {
-      const ownerUserId = bizSnap.docs[0].data()?.ownerUserId;
-      if (ownerUserId) recipients.push(String(ownerUserId));
+    try {
+      const bizSnap = await getDoc(doc(db, COLLECTIONS.BUSINESSES, recipientBusinessId));
+      if (bizSnap.exists()) {
+        const ownerUserId = bizSnap.data()?.ownerUserId;
+        if (ownerUserId) recipients.push(String(ownerUserId));
+      }
+    } catch {
+      // Best-effort notification fallback
     }
   }
 
+  const uniqueRecipients = Array.from(new Set(recipients));
   await Promise.all(
-    Array.from(new Set(recipients)).map((userId) =>
+    uniqueRecipients.map((userId) =>
       createNotification({
         ...base,
         recipientUserId: userId,
         recipientBusinessId,
         dedupKey: base.dedupKey ? `${base.dedupKey}_${userId}` : undefined,
-      })
+      }).catch(() => {})
     )
   );
-  return recipients.length;
+  return uniqueRecipients.length;
+}
+
+/**
+ * Notifies all active transporter businesses (e.g., transporter xyz when a new order is placed).
+ */
+export async function notifyActiveTransporters(
+  base: Omit<CreateNotificationInput, 'recipientUserId' | 'recipientBusinessId'>
+): Promise<number> {
+  const db = getFirebaseDb();
+  const q = query(
+    collection(db, COLLECTIONS.TRANSPORTERS),
+    where('transporterStatus', '==', 'active')
+  );
+  const snap = await getDocs(q);
+  const bizIds = Array.from(
+    new Set(
+      snap.docs
+        .map((d) => String(d.data()?.businessId || ''))
+        .filter(Boolean)
+    )
+  );
+  let total = 0;
+  for (const bizId of bizIds) {
+    total += await notifyBusinessMembers(bizId, {
+      ...base,
+      dedupKey: base.dedupKey ? `${base.dedupKey}_${bizId}` : undefined,
+    }).catch(() => 0);
+  }
+  return total;
 }
 
 export async function getNotificationsByUser(

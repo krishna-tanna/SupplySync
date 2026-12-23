@@ -76,6 +76,7 @@ export const MEASUREMENT_UNITS: { label: string; value: MeasurementUnit }[] = [
   { label: 'Boxes', value: 'boxes' },
   { label: 'Bags', value: 'bags' },
   { label: 'Bales', value: 'bales' },
+  { label: 'Rolls', value: 'rolls' },
   { label: 'Drums', value: 'drums' },
   { label: 'Pallets', value: 'pallets' },
 ];
@@ -146,7 +147,8 @@ export const VERIFICATION_STATUS_META: Record<
 > = {
   fully_matched: { label: 'Fully Matched', tone: 'success' },
   partially_matched: { label: 'Partially Matched', tone: 'warning' },
-  quantity_mismatch: { label: 'Quantity Mismatch', tone: 'error' },
+  partially_received: { label: 'Partially Received', tone: 'warning' },
+  quantity_mismatch: { label: 'Quantity Discrepancy', tone: 'error' },
   product_mismatch: { label: 'Product Mismatch', tone: 'error' },
   damaged_goods: { label: 'Damaged Goods', tone: 'error' },
   missing_goods: { label: 'Missing Goods', tone: 'error' },

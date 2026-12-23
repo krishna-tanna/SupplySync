@@ -16,6 +16,7 @@ export type MeasurementUnit =
   | 'boxes'
   | 'bags'
   | 'bales'
+  | 'rolls'
   | 'drums'
   | 'pallets';
 
@@ -62,6 +63,7 @@ export type JourneyType = 'purchase' | 'sales' | 'transfer';
 export type VerificationStatus =
   | 'fully_matched'
   | 'partially_matched'
+  | 'partially_received'
   | 'quantity_mismatch'
   | 'product_mismatch'
   | 'damaged_goods'
@@ -293,6 +295,13 @@ export interface Order {
   destinationWarehouseId?: string;
   transporterBusinessId?: string;
   transporterName?: string;
+  vehicleId?: string;
+  vehicleLabel?: string;
+  pickupDate?: string;
+  pickupTime?: string;
+  totalWeight?: number;
+  weightUnit?: string;
+  transportStatus?: 'none' | 'suggested' | 'requested' | 'accepted' | 'declined' | 'picked_up' | 'in_transit' | 'delivered';
   status: OrderStatus;
   item: OrderItemSnapshot;
   // Frozen snapshot taken at confirmation time (never mutated by listing price changes)
@@ -539,8 +548,26 @@ export interface Shipment {
   currentLocation: string;
   latestUpdate: string;
   assignedTransporterName: string;
+  requestedTransporterBusinessId?: string;
+  transporterId?: string;
+  vehicleId?: string;
   vehicleLabel: string;
   driverName: string;
+  pickupDate?: string;
+  pickupTime?: string;
+  totalWeight?: number;
+  weightUnit?: string;
+  transportStatus?: 'requested' | 'accepted' | 'declined' | 'picked_up' | 'in_transit' | 'delivered';
+  billNumber?: string;
+  orderedQuantity?: number;
+  dispatchedQuantity?: number;
+  dispatchDate?: string;
+  dispatchTime?: string;
+  dispatchRemarks?: string;
+  receivedQuantity?: number;
+  receiptOutcome?: string;
+  receivedAt?: string;
+  discrepancyFlag?: boolean;
   estimatedArrival: string;
   progressPercent: number;
   distanceKm: number;

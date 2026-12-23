@@ -134,8 +134,15 @@ export function ShipmentsListScreen({ navigation }: any) {
 export function ShipmentDetailScreen({ navigation, route }: any) {
   const shipmentId = route?.params?.shipmentId;
   const shipment = useAppStore((s) => s.shipments.find((sh) => sh.id === shipmentId));
+  const currentUser = useAppStore((s) => s.currentUser);
+  const currentBiz = useAppStore((s) => s.getCurrentBusiness());
+  const order = useAppStore((s) =>
+    s.orders.find((o) => o.id === shipment?.orderId)
+  );
+  const advanceShipmentMilestone = useAppStore((s) => s.advanceShipmentMilestone);
   const fetchShipmentById = useAppStore((s) => s.fetchShipmentById);
   const [fetchedShipmentId, setFetchedShipmentId] = useState<string | null>(null);
+  const [milestoneBusy, setMilestoneBusy] = useState(false);
   const loadingShipment = Boolean(!shipment && shipmentId && fetchedShipmentId !== shipmentId);
 
   useEffect(() => {
@@ -167,11 +174,28 @@ export function ShipmentDetailScreen({ navigation, route }: any) {
   }
 
   const meta = SHIPMENT_STATUS_META[shipment.status];
-  const invoiceQty = shipment.invoice?.extractedQuantity ?? shipment.quantity;
-  const dispatchQty = shipment.quantity;
+  const isSupplier = currentUser?.activeRole === 'supplier' || (order && currentBiz?.id === order.supplierBusinessId);
+  const isTransporter = currentUser?.activeRole === 'transporter' || Boolean(currentBiz?.id && currentBiz.id === shipment.requestedTransporterBusinessId);
+  const isRetailer = currentUser?.activeRole === 'retailer' || currentUser?.activeRole === 'buyer' || (order && currentBiz?.id === order.buyerBusinessId);
+
+  const orderedQty = shipment.orderedQuantity ?? order?.confirmedSnapshot?.quantity ?? order?.item.quantity ?? shipment.quantity;
+  const dispatchQty = shipment.dispatchedQuantity ?? shipment.invoice?.extractedQuantity ?? shipment.quantity;
   const lastRcvStage = shipment.stages.find((s) => s.type === 'buyer_verification');
-  const receivedQty = lastRcvStage?.receivingRecord?.quantity ?? lastRcvStage?.quantity ?? shipment.quantity;
-  const diff = receivedQty - dispatchQty;
+  const receivedQty = shipment.receivedQuantity ?? lastRcvStage?.receivingRecord?.quantity ?? lastRcvStage?.quantity;
+  const diff = receivedQty !== undefined ? receivedQty - dispatchQty : dispatchQty - orderedQty;
+
+  const handleMilestone = async (status: 'picked_up' | 'in_transit' | 'delivered', loc: string, note: string) => {
+    setMilestoneBusy(true);
+    const r = await advanceShipmentMilestone({
+      shipmentId: shipment.id,
+      status,
+      locationLabel: loc,
+      notes: note,
+    });
+    setMilestoneBusy(false);
+    if (!r.ok) Alert.alert('Error', r.error);
+    else Alert.alert('Status Updated', note);
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.ivory }}>
@@ -207,41 +231,88 @@ export function ShipmentDetailScreen({ navigation, route }: any) {
             </View>
           </Card>
 
-          {/* Primary Verification Actions */}
+          {/* Primary Role-Aware Actions */}
           <Card>
             <Text style={styles.secHeading}>Handover & Verification Actions</Text>
             <View style={{ gap: spacing.sm }}>
-              <PrimaryButton
-                title="Dispatch & Capture Live Invoice"
-                icon="camera-outline"
-                onPress={() => navigation.navigate('DispatchForm', { shipmentId: shipment.id })}
-              />
-              <PrimaryButton
-                title="Verify Received Goods"
-                icon="shield-checkmark-outline"
-                variant="outline"
-                onPress={() => navigation.navigate('ReceivingVerification', { shipmentId: shipment.id })}
-              />
+              {isSupplier && (
+                <PrimaryButton
+                  title="Dispatch & Record Bill Details"
+                  icon="camera-outline"
+                  onPress={() => navigation.navigate('DispatchForm', { shipmentId: shipment.id })}
+                />
+              )}
+              {isTransporter && (
+                <>
+                  <PrimaryButton
+                    title="Confirm Physical Pickup"
+                    icon="cube-outline"
+                    loading={milestoneBusy}
+                    disabled={milestoneBusy || shipment.transportStatus === 'delivered'}
+                    onPress={() =>
+                      handleMilestone(
+                        'picked_up',
+                        `Picked up from ${shipment.sourceName}`,
+                        `Transporter confirmed physical pickup of ${dispatchQty} ${shipment.unit}.`
+                      )
+                    }
+                  />
+                  <PrimaryButton
+                    title="Mark In Transit"
+                    icon="navigate-outline"
+                    variant="outline"
+                    loading={milestoneBusy}
+                    disabled={milestoneBusy || shipment.transportStatus === 'delivered'}
+                    onPress={() =>
+                      handleMilestone(
+                        'in_transit',
+                        `En route to ${shipment.destinationCity}`,
+                        `Shipment is in transit toward ${shipment.destinationName}.`
+                      )
+                    }
+                  />
+                  <PrimaryButton
+                    title="Confirm Arrival & Delivery"
+                    icon="checkmark-done-outline"
+                    loading={milestoneBusy}
+                    disabled={milestoneBusy || shipment.transportStatus === 'delivered'}
+                    onPress={() =>
+                      handleMilestone(
+                        'delivered',
+                        `${shipment.destinationName}, ${shipment.destinationCity}`,
+                        `Shipment arrived & delivered to ${shipment.destinationName}. Retailer notified to verify.`
+                      )
+                    }
+                  />
+                </>
+              )}
+              {isRetailer && (
+                <PrimaryButton
+                  title="Verify Received Goods"
+                  icon="shield-checkmark-outline"
+                  variant={shipment.status === 'delivered' ? 'primary' : 'outline'}
+                  onPress={() => navigation.navigate('ReceivingVerification', { shipmentId: shipment.id })}
+                />
+              )}
+              {!isSupplier && !isTransporter && !isRetailer && (
+                <DemoBanner text="View-only mode for this shipment." />
+              )}
             </View>
           </Card>
 
-          {/* 3-Way Quantity Matching Panel (OCR-Ready Demo) */}
+          {/* 3-Way Quantity Matching Panel */}
           <Card>
             <View style={styles.rowBetween}>
               <Text style={styles.secHeading}>3-Way Quantity Matching</Text>
               <HelpIcon topic="demoOcr" />
             </View>
-            <DemoBanner
-              text="Invoice extraction values below are clearly labelled demonstration data (OCR-ready interface awaiting Python backend)."
-              style={{ marginBottom: spacing.md }}
-            />
             <View style={styles.matchGrid}>
               <View style={styles.matchBox}>
-                <Text style={styles.matchLabel}>INVOICE</Text>
-                <Text style={styles.matchNum}>{invoiceQty} {shipment.unit}</Text>
+                <Text style={styles.matchLabel}>ORDERED</Text>
+                <Text style={styles.matchNum}>{orderedQty} {shipment.unit}</Text>
               </View>
               <View style={styles.matchBox}>
-                <Text style={styles.matchLabel}>DISPATCH</Text>
+                <Text style={styles.matchLabel}>DISPATCHED</Text>
                 <Text style={styles.matchNum}>{dispatchQty} {shipment.unit}</Text>
               </View>
               <View style={styles.matchBox}>
@@ -249,23 +320,27 @@ export function ShipmentDetailScreen({ navigation, route }: any) {
                 <Text
                   style={[
                     styles.matchNum,
-                    { color: diff === 0 ? colors.success : colors.error },
+                    { color: receivedQty === undefined ? colors.textMuted : diff === 0 && dispatchQty === orderedQty ? colors.success : colors.error },
                   ]}
                 >
-                  {receivedQty} {shipment.unit}
+                  {receivedQty !== undefined ? `${receivedQty} ${shipment.unit}` : 'Pending'}
                 </Text>
               </View>
             </View>
-            <View style={[styles.matchResult, { backgroundColor: diff === 0 ? colors.successBg : colors.errorBg }]}>
+            <View style={[styles.matchResult, { backgroundColor: receivedQty !== undefined && diff === 0 && dispatchQty === orderedQty ? colors.successBg : shipment.discrepancyFlag || (receivedQty !== undefined && diff !== 0) ? colors.errorBg : colors.infoBg }]}>
               <Ionicons
-                name={diff === 0 ? 'checkmark-circle' : 'alert-circle'}
+                name={receivedQty !== undefined && diff === 0 && dispatchQty === orderedQty ? 'checkmark-circle' : shipment.discrepancyFlag || (receivedQty !== undefined && diff !== 0) ? 'alert-circle' : 'information-circle'}
                 size={18}
-                color={diff === 0 ? colors.success : colors.error}
+                color={receivedQty !== undefined && diff === 0 && dispatchQty === orderedQty ? colors.success : shipment.discrepancyFlag || (receivedQty !== undefined && diff !== 0) ? colors.error : colors.info}
               />
-              <Text style={[styles.matchResultText, { color: diff === 0 ? colors.success : colors.error }]}>
-                {diff === 0
-                  ? 'Fully Matched across Invoice, Dispatch & Receiving'
-                  : `Mismatch Detected: ${Math.abs(diff)} ${shipment.unit} (${receivedQty} received vs ${dispatchQty} dispatched)`}
+              <Text style={[styles.matchResultText, { color: receivedQty !== undefined && diff === 0 && dispatchQty === orderedQty ? colors.success : shipment.discrepancyFlag || (receivedQty !== undefined && diff !== 0) ? colors.error : colors.info }]}>
+                {receivedQty !== undefined
+                  ? diff === 0 && dispatchQty === orderedQty
+                    ? 'Fully Matched across Ordered, Dispatched & Received'
+                    : `Discrepancy: Ordered ${orderedQty} / Dispatched ${dispatchQty} / Received ${receivedQty} ${shipment.unit}`
+                  : dispatchQty !== orderedQty
+                  ? `Dispatch variance: Ordered ${orderedQty} vs Dispatched ${dispatchQty} ${shipment.unit}`
+                  : 'Awaiting retailer receipt verification.'}
               </Text>
             </View>
 
@@ -376,9 +451,13 @@ export function DispatchFormScreen({ navigation, route }: any) {
   const submitDispatch = useAppStore((s) => s.submitDispatch);
 
   const [productName, setProductName] = useState(shipment?.productName || '');
-  const [quantity, setQuantity] = useState(shipment ? String(shipment.quantity) : '');
-  const [unit, setUnit] = useState<MeasurementUnit>(shipment?.unit || 'kg');
-  const [packageCount, setPackageCount] = useState('4');
+  // Intentionally empty by default so supplier manually enters actual dispatched qty
+  const [quantity, setQuantity] = useState('');
+  const [unit, setUnit] = useState<MeasurementUnit>(shipment?.unit || 'bags');
+  const [packageCount, setPackageCount] = useState('');
+  const [totalWeight, setTotalWeight] = useState(shipment?.totalWeight ? String(shipment.totalWeight) : '');
+  const [weightUnit, setWeightUnit] = useState(shipment?.weightUnit || 'kg');
+  const [vehicleLabel, setVehicleLabel] = useState(shipment?.vehicleLabel || '');
   const [batchNumber, setBatchNumber] = useState(shipment?.batchNumber || '');
   const [invoiceReference, setInvoiceReference] = useState(
     shipment?.invoice?.invoiceNumber || `INV-${todayIsoDate().replace(/-/g, '')}-01`
@@ -425,6 +504,9 @@ export function DispatchFormScreen({ navigation, route }: any) {
       quantity: Number(quantity),
       unit,
       packageCount: parseInt(packageCount, 10),
+      totalWeight: totalWeight ? Number(totalWeight) : undefined,
+      weightUnit: weightUnit.trim() || 'kg',
+      vehicleLabel: vehicleLabel.trim() || undefined,
       batchNumber: batchNumber.trim(),
       invoiceReference: invoiceReference.trim(),
       invoiceImageUri: invoiceImageUri || undefined,
@@ -510,10 +592,21 @@ export function DispatchFormScreen({ navigation, route }: any) {
               </View>
               <Text style={styles.fieldLabel}>Measurement Unit</Text>
               <View style={styles.chipWrap}>
-                {MEASUREMENT_UNITS.slice(0, 6).map((u) => (
+                {MEASUREMENT_UNITS.map((u) => (
                   <Chip key={u.value} label={u.value} selected={unit === u.value} onPress={() => setUnit(u.value)} />
                 ))}
               </View>
+              <View style={styles.row2}>
+                <InputField label="Total Weight" keyboardType="numeric" value={totalWeight} onChangeText={setTotalWeight} placeholder="e.g. 500" containerStyle={{ flex: 1 }} />
+                <InputField label="Weight Unit" value={weightUnit} onChangeText={setWeightUnit} placeholder="kg / tonnes" containerStyle={{ flex: 1 }} />
+              </View>
+              <InputField label="Vehicle Details" value={vehicleLabel} onChangeText={setVehicleLabel} placeholder="e.g. Truck 1 (2000 tonnes)" />
+              {quantity && Number(quantity) !== (shipment.orderedQuantity ?? shipment.quantity) ? (
+                <DemoBanner
+                  text={`Discrepancy notice: Ordered qty is ${shipment.orderedQuantity ?? shipment.quantity} ${shipment.unit}, entered dispatched qty is ${quantity} ${unit}. This variance will be recorded.`}
+                  tone="warning"
+                />
+              ) : null}
               <View style={styles.row2}>
                 <InputField label="Batch / Lot No." value={batchNumber} onChangeText={setBatchNumber} containerStyle={{ flex: 1 }} />
                 <InputField label="Invoice Ref." required value={invoiceReference} onChangeText={setInvoiceReference} containerStyle={{ flex: 1 }} />
@@ -557,11 +650,14 @@ export function ReceivingVerificationScreen({ navigation, route }: any) {
   const submitReceiving = useAppStore((s) => s.submitReceiving);
 
   const [productName, setProductName] = useState(shipment?.productName || '');
-  const [quantity, setQuantity] = useState(shipment ? String(shipment.quantity) : '');
-  const [unit, setUnit] = useState<MeasurementUnit>(shipment?.unit || 'kg');
-  const [packageCount, setPackageCount] = useState('4');
+  // Intentionally empty so retailer manually enters actual received quantity
+  const [quantity, setQuantity] = useState('');
+  const [unit, setUnit] = useState<MeasurementUnit>(shipment?.unit || 'bags');
+  const [packageCount, setPackageCount] = useState('1');
   const [batchNumber, setBatchNumber] = useState(shipment?.batchNumber || '');
-  const [invoiceReference, setInvoiceReference] = useState(shipment?.invoice?.invoiceNumber || 'INV-SC-2026-8841');
+  const [invoiceReference, setInvoiceReference] = useState(
+    shipment?.billNumber || shipment?.invoice?.invoiceNumber || ''
+  );
   const [receiveDate, setReceiveDate] = useState(todayIsoDate());
   const [receiveTime, setReceiveTime] = useState(nowTimeLabel());
   const [senderName, setSenderName] = useState(shipment?.sourceName || '');
@@ -583,7 +679,8 @@ export function ReceivingVerificationScreen({ navigation, route }: any) {
   }
 
   const enteredNum = Number(quantity) || 0;
-  const diff = enteredNum - shipment.quantity;
+  const expectedDispatched = shipment.dispatchedQuantity ?? shipment.quantity;
+  const diff = enteredNum - expectedDispatched;
 
   const handleSubmit = () => {
     const qErr = validatePositiveNumber(quantity, 'Received quantity');
@@ -683,14 +780,16 @@ export function ReceivingVerificationScreen({ navigation, route }: any) {
               <Text style={styles.secHeading}>Live Quantity Check</Text>
               <View style={styles.matchGrid}>
                 <View style={styles.matchBox}>
-                  <Text style={styles.matchLabel}>INVOICE</Text>
+                  <Text style={styles.matchLabel}>ORDERED</Text>
                   <Text style={styles.matchNum}>
-                    {shipment.invoice?.extractedQuantity ?? shipment.quantity} {shipment.unit}
+                    {shipment.orderedQuantity ?? shipment.quantity} {shipment.unit}
                   </Text>
                 </View>
                 <View style={styles.matchBox}>
-                  <Text style={styles.matchLabel}>DISPATCH</Text>
-                  <Text style={styles.matchNum}>{shipment.quantity} {shipment.unit}</Text>
+                  <Text style={styles.matchLabel}>DISPATCHED</Text>
+                  <Text style={styles.matchNum}>
+                    {shipment.dispatchedQuantity ?? shipment.quantity} {shipment.unit}
+                  </Text>
                 </View>
                 <View style={styles.matchBox}>
                   <Text style={styles.matchLabel}>ENTERED</Text>
@@ -699,6 +798,16 @@ export function ReceivingVerificationScreen({ navigation, route }: any) {
                   </Text>
                 </View>
               </View>
+              {shipment.billNumber || shipment.vehicleLabel || shipment.assignedTransporterName ? (
+                <View style={{ marginTop: spacing.sm }}>
+                  <KeyValueRow label="Bill No." value={shipment.billNumber || shipment.invoice?.invoiceNumber || 'Not recorded'} />
+                  <KeyValueRow label="Transporter" value={shipment.assignedTransporterName} />
+                  <KeyValueRow label="Vehicle" value={shipment.vehicleLabel} />
+                  {shipment.invoice?.externalInvoiceUrl ? (
+                    <KeyValueRow label="Bill URL" value={shipment.invoice.externalInvoiceUrl} />
+                  ) : null}
+                </View>
+              ) : null}
               {diff !== 0 ? (
                 <Text style={styles.mismatchInline}>
                   Mismatch: {Math.abs(diff)} {unit} ({diff < 0 ? 'Shortage' : 'Excess'})
@@ -715,7 +824,7 @@ export function ReceivingVerificationScreen({ navigation, route }: any) {
               </View>
               <Text style={styles.fieldLabel}>Measurement Unit</Text>
               <View style={styles.chipWrap}>
-                {MEASUREMENT_UNITS.slice(0, 6).map((u) => (
+                {MEASUREMENT_UNITS.map((u) => (
                   <Chip key={u.value} label={u.value} selected={unit === u.value} onPress={() => setUnit(u.value)} />
                 ))}
               </View>
@@ -736,11 +845,9 @@ export function ReceivingVerificationScreen({ navigation, route }: any) {
                 {(
                   [
                     'fully_matched',
-                    'partially_matched',
+                    'partially_received',
                     'quantity_mismatch',
-                    'product_mismatch',
                     'damaged_goods',
-                    'missing_goods',
                   ] as VerificationStatus[]
                 ).map((st) => (
                   <Chip

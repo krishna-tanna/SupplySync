@@ -42,7 +42,7 @@ import type {
 import { COLLECTIONS, stripUndefined } from './collections';
 import { getFirebaseDb } from './config';
 import { verifyBusinessMembership } from './permissionService';
-import { notifyBusinessMembers } from './notificationService';
+import { notifyActiveTransporters, notifyBusinessMembers } from './notificationService';
 import { recordAuditLog } from './auditService';
 
 function businessDocToSnapshot(biz: BusinessDoc): BusinessSnapshotMap {
@@ -210,7 +210,20 @@ export async function createOrderOrQuotationRequest(
 
   await setDoc(ref, stripUndefined(orderDoc));
 
-  // Notify receiving stakeholder users
+  // 1. Retailer confirmation notification
+  await notifyBusinessMembers(actorBusinessId, {
+    senderUserId: input.actorUserId,
+    senderBusinessId: actorBusinessId,
+    notificationType: 'new_purchase_request',
+    title: `Order Placed: ${orderNumber}`,
+    message: `Your purchase order for ${input.quantity} ${input.unit} of ${orderDoc.productNameSnapshot} has been sent to ${supplierBiz.businessName}.`,
+    relatedCollection: COLLECTIONS.ORDERS,
+    relatedDocumentId: orderDoc.orderId,
+    severity: 'success',
+    dedupKey: `order_confirm_sender_${orderDoc.orderId}`,
+  }).catch(() => {});
+
+  // 2. Supplier alert: "New purchase order received from abc."
   const receiverBusinessId =
     input.orderType === 'sales_proposal'
       ? input.buyerBusinessId
@@ -223,18 +236,28 @@ export async function createOrderOrQuotationRequest(
       input.orderType === 'quotation_request'
         ? 'quotation_received'
         : 'new_purchase_request',
-    title:
-      input.orderType === 'quotation_request'
-        ? `New Quotation Request: ${orderNumber}`
-        : `New Order Request: ${orderNumber}`,
-    message: `${input.quantity} ${input.unit} of ${orderDoc.productNameSnapshot} from ${
-      input.orderType === 'sales_proposal' ? supplierBiz.businessName : buyerBiz.businessName
-    }.`,
+    title: `New purchase order received from ${buyerBiz.contactDetails?.contactPerson || buyerBiz.businessName}.`,
+    message: `${orderNumber}: ${input.quantity} ${input.unit} of ${orderDoc.productNameSnapshot} — Delivery to ${orderDoc.deliveryLocation}.`,
     relatedCollection: COLLECTIONS.ORDERS,
     relatedDocumentId: orderDoc.orderId,
     severity: 'info',
     dedupKey: `order_created_${orderDoc.orderId}`,
   }).catch(() => {});
+
+  // 3. Transporter potential shipment alert (Step 1 & notification matrix)
+  if (!isTransfer) {
+    await notifyActiveTransporters({
+      senderUserId: input.actorUserId,
+      senderBusinessId: actorBusinessId,
+      notificationType: 'new_purchase_request',
+      title: `Potential Shipment Alert: ${orderNumber}`,
+      message: `New order placed between ${buyerBiz.businessName} and ${supplierBiz.businessName} (${input.quantity} ${input.unit} of ${orderDoc.productNameSnapshot}).`,
+      relatedCollection: COLLECTIONS.ORDERS,
+      relatedDocumentId: orderDoc.orderId,
+      severity: 'info',
+      dedupKey: `order_transporter_alert_${orderDoc.orderId}`,
+    }).catch(() => {});
+  }
 
   await recordAuditLog({
     actorUserId: input.actorUserId,
@@ -518,10 +541,10 @@ export async function confirmOrderSideTransaction(params: {
       senderBusinessId: params.actorBusinessId,
       notificationType: result.locked ? 'order_confirmed' : 'supplier_accepted',
       title: result.locked
-        ? `Order Confirmed & Locked: ${result.orderNumber}`
+        ? `Order Confirmed & Accepted: ${result.orderNumber}`
         : `Order Approved: ${result.orderNumber}`,
       message: result.locked
-        ? `${result.snapshotQty} ${result.unit} of ${result.productName} locked at ₹${result.snapshotPrice}/${result.unit}.`
+        ? `${result.snapshotQty} ${result.unit} of ${result.productName} accepted by supplier. Transportation coordination can now begin.`
         : 'Counterparty approved — awaiting final confirmation.',
       relatedCollection: COLLECTIONS.ORDERS,
       relatedDocumentId: params.orderId,
@@ -530,6 +553,33 @@ export async function confirmOrderSideTransaction(params: {
         ? `order_confirmed_${params.orderId}`
         : `order_accepted_${params.orderId}_${params.side}`,
     }).catch(() => {});
+
+    // Supplier confirmation notification + Transporter coordination alert (Step 2 matrix)
+    if (result.locked && params.side === 'supplier') {
+      await notifyBusinessMembers(params.actorBusinessId, {
+        senderUserId: params.actorUserId,
+        senderBusinessId: params.actorBusinessId,
+        notificationType: 'order_confirmed',
+        title: `Accepted Order Confirmed: ${result.orderNumber}`,
+        message: `You accepted ${result.snapshotQty} ${result.unit} of ${result.productName}. You can now request a transporter.`,
+        relatedCollection: COLLECTIONS.ORDERS,
+        relatedDocumentId: params.orderId,
+        severity: 'success',
+        dedupKey: `order_confirmed_self_${params.orderId}`,
+      }).catch(() => {});
+
+      await notifyActiveTransporters({
+        senderUserId: params.actorUserId,
+        senderBusinessId: params.actorBusinessId,
+        notificationType: 'shipment_collected',
+        title: `Transportation Coordination: ${result.orderNumber}`,
+        message: `Order ${result.orderNumber} (${result.snapshotQty} ${result.unit} of ${result.productName}) was accepted and may require transportation.`,
+        relatedCollection: COLLECTIONS.ORDERS,
+        relatedDocumentId: params.orderId,
+        severity: 'info',
+        dedupKey: `order_transport_coord_${params.orderId}`,
+      }).catch(() => {});
+    }
 
     await recordAuditLog({
       actorUserId: params.actorUserId,
@@ -637,6 +687,21 @@ export async function getOrderById(orderId: string): Promise<OrderDoc | null> {
   const db = getFirebaseDb();
   const snap = await getDoc(doc(db, COLLECTIONS.ORDERS, orderId));
   return snap.exists() ? (snap.data() as OrderDoc) : null;
+}
+
+export async function rejectOrderBySupplier(params: {
+  actorUserId: string;
+  actorBusinessId: string;
+  orderId: string;
+  reason?: string;
+}): Promise<void> {
+  await updateOrderStatusWithReason({
+    actorUserId: params.actorUserId,
+    actorBusinessId: params.actorBusinessId,
+    orderId: params.orderId,
+    nextStatus: 'rejected',
+    reason: params.reason || 'Rejected by supplier.',
+  });
 }
 
 export async function updateDraftOrderInFirestore(params: {

@@ -73,13 +73,22 @@ export function HomeScreen({ navigation }: any) {
   const activeShipments = shipments.filter((sh) => !['completed', 'cancelled'].includes(sh.status));
   const pendingReceipts = shipments.filter((sh) => sh.status === 'verification_pending').length;
 
+  const transporters = useAppStore((s) => s.transporters);
+  const myFleetCount = useMemo(
+    () =>
+      transporters
+        .filter((t) => t.businessId === business?.id)
+        .reduce((sum, t) => sum + t.vehicles.length, 0),
+    [transporters, business?.id]
+  );
+
   const roleStats = useMemo(() => {
     switch (activeRole) {
       case 'supplier':
         return [
           { label: 'My Listings', value: myListings.length, icon: 'pricetag-outline' as const, tone: 'brand' as const, onPress: () => navigation.navigate('MyListings') },
-          { label: 'Open Requests', value: orders.filter((o) => o.status === 'pending_supplier_response').length, icon: 'mail-unread-outline' as const, tone: 'warning' as const, onPress: () => navigation.navigate('Orders', { tab: 'incoming' }) },
-          { label: 'Confirmed Orders', value: orders.filter((o) => o.status === 'confirmed').length, icon: 'lock-closed-outline' as const, tone: 'success' as const, onPress: () => navigation.navigate('Orders') },
+          { label: 'Open Requests', value: orders.filter((o) => o.status === 'request_sent' || o.status === 'pending_supplier_response').length, icon: 'mail-unread-outline' as const, tone: 'warning' as const, onPress: () => navigation.navigate('Orders', { tab: 'incoming' }) },
+          { label: 'Accepted Orders', value: orders.filter((o) => ['confirmed', 'preparing_for_dispatch', 'dispatched'].includes(o.status)).length, icon: 'lock-closed-outline' as const, tone: 'success' as const, onPress: () => navigation.navigate('Orders') },
           { label: 'Low Stock SKUs', value: lowStockCount, icon: 'alert-circle-outline' as const, tone: lowStockCount > 0 ? 'error' as const : 'success' as const, onPress: () => navigation.navigate('Inventory') },
         ];
       case 'manufacturer':
@@ -91,10 +100,10 @@ export function HomeScreen({ navigation }: any) {
         ];
       case 'transporter':
         return [
-          { label: 'Delivery Requests', value: transportRequests.filter((t) => t.status === 'requested').length, icon: 'notifications-outline' as const, tone: 'warning' as const, onPress: () => navigation.navigate('Transporters', { tab: 'requests' }) },
-          { label: 'Accepted Jobs', value: transportRequests.filter((t) => t.status === 'accepted').length, icon: 'checkmark-circle-outline' as const, tone: 'success' as const, onPress: () => navigation.navigate('Transporters', { tab: 'requests' }) },
+          { label: 'Transport Requests', value: shipments.filter((s) => s.transportStatus === 'requested').length + transportRequests.filter((t) => t.status === 'requested').length, icon: 'notifications-outline' as const, tone: 'warning' as const, onPress: () => navigation.navigate('Transporters', { tab: 'requests' }) },
+          { label: 'Accepted Jobs', value: shipments.filter((s) => s.transportStatus === 'accepted').length + transportRequests.filter((t) => t.status === 'accepted').length, icon: 'checkmark-circle-outline' as const, tone: 'success' as const, onPress: () => navigation.navigate('Transporters', { tab: 'requests' }) },
           { label: 'Active Trips', value: activeShipments.length, icon: 'navigate-outline' as const, tone: 'info' as const, onPress: () => navigation.navigate('ShipmentsTab') },
-          { label: 'Fleet Vehicles', value: 3, icon: 'bus-outline' as const, tone: 'brand' as const, onPress: () => navigation.navigate('Transporters') },
+          { label: 'Fleet Vehicles', value: myFleetCount, icon: 'bus-outline' as const, tone: 'brand' as const, onPress: () => navigation.navigate('Transporters') },
         ];
       case 'warehouse_operator': {
         const capTotal = myWarehouses.reduce((a, w) => a + w.totalCapacityTonnes, 0) || 1;
@@ -102,17 +111,17 @@ export function HomeScreen({ navigation }: any) {
         return [
           { label: 'Capacity Used', value: `${Math.round((capUsed / capTotal) * 100)}%`, icon: 'pie-chart-outline' as const, tone: 'brand' as const, onPress: () => navigation.navigate('Warehouses') },
           { label: 'Pending Handovers', value: pendingReceipts, icon: 'clipboard-outline' as const, tone: 'warning' as const, onPress: () => navigation.navigate('ShipmentsTab') },
-          { label: 'Incoming Goods', value: myWarehouses.reduce((a, w) => a + w.incomingCount, 0) || 2, icon: 'enter-outline' as const, tone: 'info' as const, onPress: () => navigation.navigate('Warehouses') },
-          { label: 'Outgoing Goods', value: myWarehouses.reduce((a, w) => a + w.outgoingCount, 0) || 3, icon: 'exit-outline' as const, tone: 'success' as const, onPress: () => navigation.navigate('Warehouses') },
+          { label: 'Incoming Goods', value: myWarehouses.reduce((a, w) => a + w.incomingCount, 0), icon: 'enter-outline' as const, tone: 'info' as const, onPress: () => navigation.navigate('Warehouses') },
+          { label: 'Outgoing Goods', value: myWarehouses.reduce((a, w) => a + w.outgoingCount, 0), icon: 'exit-outline' as const, tone: 'success' as const, onPress: () => navigation.navigate('Warehouses') },
         ];
       }
       case 'wholesaler':
       case 'retailer':
         return [
-          { label: 'Available Stock', value: `${myInventory.reduce((a, i) => a + computeAvailableStock(i.physicalStock, i.reservedStock), 0)} units`, icon: 'layers-outline' as const, tone: 'brand' as const, onPress: () => navigation.navigate('Inventory') },
+          { label: 'Available Suppliers', value: new Set(listings.map((l) => l.businessId)).size, icon: 'leaf-outline' as const, tone: 'brand' as const, onPress: () => navigation.navigate('ExploreTab') },
           { label: 'Purchase Orders', value: activeOrders.length, icon: 'cart-outline' as const, tone: 'info' as const, onPress: () => navigation.navigate('Orders') },
           { label: 'Incoming Loads', value: activeShipments.length, icon: 'cube-outline' as const, tone: 'warning' as const, onPress: () => navigation.navigate('ShipmentsTab') },
-          { label: 'AI Reorders', value: pendingAi.length, icon: 'sparkles-outline' as const, tone: 'success' as const, onPress: () => navigation.navigate('AIControlTower') },
+          { label: 'Transporters', value: transporters.length, icon: 'bus-outline' as const, tone: 'success' as const, onPress: () => navigation.navigate('Transporters') },
         ];
       default: // buyer
         return [
@@ -122,7 +131,7 @@ export function HomeScreen({ navigation }: any) {
           { label: 'AI Alerts', value: pendingAi.length, icon: 'analytics-outline' as const, tone: 'error' as const, onPress: () => navigation.navigate('AIControlTower') },
         ];
     }
-  }, [activeRole, myListings.length, orders, lowStockCount, myInventory, shipments, transportRequests, activeShipments.length, myWarehouses, pendingReceipts, activeOrders.length, pendingAi.length, navigation]);
+  }, [activeRole, myListings.length, orders, lowStockCount, myInventory, shipments, transportRequests, activeShipments.length, myWarehouses, pendingReceipts, activeOrders.length, pendingAi.length, myFleetCount, listings, transporters.length, navigation]);
 
   const quickModules = [
     { label: 'Inventory', icon: 'file-tray-stacked-outline', screen: 'Inventory' },
@@ -287,33 +296,39 @@ export function HomeScreen({ navigation }: any) {
         actionLabel="Track All"
         onAction={() => navigation.navigate('ShipmentsTab')}
       />
-      {activeShipments.slice(0, 2).map((sh) => {
-        const meta = SHIPMENT_STATUS_META[sh.status];
-        return (
-          <Card
-            key={sh.id}
-            style={{ marginBottom: spacing.sm }}
-            onPress={() => navigation.navigate('ShipmentDetail', { shipmentId: sh.id })}
-          >
-            <View style={styles.rowBetween}>
-              <Text style={styles.shpCode}>{sh.shipmentCode}</Text>
-              <Badge label={meta.label} tone={meta.tone} />
-            </View>
-            <Text style={styles.shpProd}>
-              {sh.productName} · {formatQty(sh.quantity, sh.unit)}
-            </Text>
-            <Text style={styles.shpRoute}>
-              {sh.sourceCity} → {sh.destinationCity} · {sh.currentLocation}
-            </Text>
-            <View style={{ marginTop: spacing.sm }}>
-              <ProgressBar
-                percent={sh.progressPercent}
-                color={sh.status === 'delayed' ? colors.warning : colors.leafGreen}
-              />
-            </View>
-          </Card>
-        );
-      })}
+      {activeShipments.length === 0 ? (
+        <Card style={{ marginBottom: spacing.sm }}>
+          <Text style={styles.shpRoute}>No active shipments yet.</Text>
+        </Card>
+      ) : (
+        activeShipments.slice(0, 2).map((sh) => {
+          const meta = SHIPMENT_STATUS_META[sh.status];
+          return (
+            <Card
+              key={sh.id}
+              style={{ marginBottom: spacing.sm }}
+              onPress={() => navigation.navigate('ShipmentDetail', { shipmentId: sh.id })}
+            >
+              <View style={styles.rowBetween}>
+                <Text style={styles.shpCode}>{sh.shipmentCode}</Text>
+                <Badge label={meta.label} tone={meta.tone} />
+              </View>
+              <Text style={styles.shpProd}>
+                {sh.productName} · {formatQty(sh.quantity, sh.unit)}
+              </Text>
+              <Text style={styles.shpRoute}>
+                {sh.sourceCity} → {sh.destinationCity} · {sh.currentLocation}
+              </Text>
+              <View style={{ marginTop: spacing.sm }}>
+                <ProgressBar
+                  percent={sh.progressPercent}
+                  color={sh.status === 'delayed' ? colors.warning : colors.leafGreen}
+                />
+              </View>
+            </Card>
+          );
+        })
+      )}
 
       {/* Recent Orders */}
       <SectionHeader
@@ -321,32 +336,38 @@ export function HomeScreen({ navigation }: any) {
         actionLabel="Manage Orders"
         onAction={() => navigation.navigate('Orders')}
       />
-      {orders.slice(0, 3).map((ord) => {
-        const meta = ORDER_STATUS_META[ord.status];
-        return (
-          <Card
-            key={ord.id}
-            style={{ marginBottom: spacing.sm }}
-            onPress={() => navigation.navigate('OrderDetail', { orderId: ord.id })}
-          >
-            <View style={styles.rowBetween}>
-              <Text style={styles.shpCode}>{ord.orderNumber}</Text>
-              <Badge
-                label={meta.label}
-                tone={meta.tone}
-                icon={ord.isLocked ? 'lock-closed' : undefined}
-              />
-            </View>
-            <Text style={styles.shpProd}>{ord.item.productName}</Text>
-            <View style={styles.rowBetween}>
-              <Text style={styles.shpRoute}>
-                {formatQty(ord.item.quantity, ord.item.unit)} · {formatINR(ord.item.unitPrice)}/{ord.item.unit}
-              </Text>
-              <Text style={styles.timeText}>{formatTimeAgo(ord.updatedAt)}</Text>
-            </View>
-          </Card>
-        );
-      })}
+      {orders.length === 0 ? (
+        <Card style={{ marginBottom: spacing.sm }}>
+          <Text style={styles.shpRoute}>No orders yet. Your orders will appear here.</Text>
+        </Card>
+      ) : (
+        orders.slice(0, 3).map((ord) => {
+          const meta = ORDER_STATUS_META[ord.status];
+          return (
+            <Card
+              key={ord.id}
+              style={{ marginBottom: spacing.sm }}
+              onPress={() => navigation.navigate('OrderDetail', { orderId: ord.id })}
+            >
+              <View style={styles.rowBetween}>
+                <Text style={styles.shpCode}>{ord.orderNumber}</Text>
+                <Badge
+                  label={meta.label}
+                  tone={meta.tone}
+                  icon={ord.isLocked ? 'lock-closed' : undefined}
+                />
+              </View>
+              <Text style={styles.shpProd}>{ord.item.productName}</Text>
+              <View style={styles.rowBetween}>
+                <Text style={styles.shpRoute}>
+                  {formatQty(ord.item.quantity, ord.item.unit)} · {formatINR(ord.item.unitPrice)}/{ord.item.unit}
+                </Text>
+                <Text style={styles.timeText}>{formatTimeAgo(ord.updatedAt)}</Text>
+              </View>
+            </Card>
+          );
+        })
+      )}
 
       {/* Role Switcher Modal */}
       <Modal

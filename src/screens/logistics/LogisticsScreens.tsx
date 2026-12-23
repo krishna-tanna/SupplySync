@@ -22,9 +22,17 @@ import {
 
 export function TransportersScreen({ navigation, route }: any) {
   const transporters = useAppStore((s) => s.transporters);
-  const requests = useAppStore((s) => s.transportRequests);
-  const updateStatus = useAppStore((s) => s.updateTransportRequestStatus);
+  const shipments = useAppStore((s) => s.shipments);
+  const currentBiz = useAppStore((s) => s.getCurrentBusiness());
+  const respondToTransportAssignment = useAppStore((s) => s.respondToTransportAssignment);
   const [tab, setTab] = useState<'directory' | 'requests'>(route?.params?.tab || 'directory');
+  const [selectedVehicleByShip, setSelectedVehicleByShip] = useState<Record<string, string>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const liveRequests = shipments.filter(
+    (s) => Boolean(s.transportStatus) || s.requestedTransporterBusinessId === currentBiz?.id
+  );
+  const myTrn = transporters.find((t) => t.businessId === currentBiz?.id) || transporters[0];
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.ivory }}>
@@ -36,80 +44,133 @@ export function TransportersScreen({ navigation, route }: any) {
         />
         <View style={styles.tabRow}>
           <Chip label="Directory" selected={tab === 'directory'} onPress={() => setTab('directory')} />
-          <Chip label={`Requests (${requests.length})`} selected={tab === 'requests'} onPress={() => setTab('requests')} />
+          <Chip label={`Requests (${liveRequests.length})`} selected={tab === 'requests'} onPress={() => setTab('requests')} />
         </View>
         <Screen scroll edges={['bottom']} contentContainerStyle={{ gap: spacing.md, paddingTop: spacing.xs }}>
           {tab === 'directory' ? (
-            transporters.map((trn) => (
-              <Card
-                key={trn.id}
-                onPress={() => navigation.navigate('TransporterDetail', { transporterId: trn.id })}
-              >
-                <View style={styles.rowBetween}>
-                  <Badge label={`${trn.vehicles.length} Vehicles`} tone="info" icon="bus-outline" />
-                  <Text style={styles.metaText}>{trn.headquartersCity}, {trn.state}</Text>
-                </View>
-                <Text style={styles.title}>{trn.businessName}</Text>
-                <Text style={styles.metaText}>{trn.description}</Text>
-                <Text style={styles.serviceLine}>
-                  Service Areas: {trn.serviceAreas.join(', ')}
-                </Text>
-                <View style={[styles.rowBetween, { marginTop: spacing.sm }]}>
-                  <Text style={styles.priceText}>
-                    From ₹{Math.min(...trn.vehicles.map((v) => v.pricePerKm))}/km (Transporter Set)
+            transporters.length === 0 ? (
+              <EmptyState icon="bus-outline" title="No transporters available" message="Configured transporters will appear here." />
+            ) : (
+              transporters.map((trn) => (
+                <Card
+                  key={trn.id}
+                  onPress={() => navigation.navigate('TransporterDetail', { transporterId: trn.id })}
+                >
+                  <View style={styles.rowBetween}>
+                    <Badge label={`${trn.vehicles.length} Vehicles`} tone="info" icon="bus-outline" />
+                    <Text style={styles.metaText}>{trn.headquartersCity}, {trn.state}</Text>
+                  </View>
+                  <Text style={styles.title}>{trn.businessName}</Text>
+                  <Text style={styles.metaText}>{trn.description}</Text>
+                  <Text style={styles.serviceLine}>
+                    Service Areas: {trn.serviceAreas.join(', ')}
                   </Text>
-                  <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
-                </View>
-              </Card>
-            ))
-          ) : requests.length === 0 ? (
+                  {trn.vehicles.length > 0 ? (
+                    <View style={[styles.rowBetween, { marginTop: spacing.sm }]}>
+                      <Text style={styles.priceText}>
+                        From ₹{Math.min(...trn.vehicles.map((v) => v.pricePerKm))}/km · {trn.vehicles.map((v) => v.registrationNumber).join(', ')}
+                      </Text>
+                      <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+                    </View>
+                  ) : null}
+                </Card>
+              ))
+            )
+          ) : liveRequests.length === 0 ? (
             <EmptyState
               icon="bus-outline"
-              title="No transport requests"
-              message="Select a transporter from the directory to request a pickup."
+              title="No transport requests yet"
+              message="Transportation requests for confirmed orders will appear here."
             />
           ) : (
-            requests.map((r) => (
-              <Card key={r.id}>
-                <View style={styles.rowBetween}>
-                  <Badge
-                    label={r.status.toUpperCase()}
-                    tone={
-                      r.status === 'accepted' || r.status === 'completed'
-                        ? 'success'
-                        : r.status === 'rejected'
-                        ? 'error'
-                        : 'warning'
-                    }
-                  />
-                  <Text style={styles.priceText}>{formatINR(r.quotedPrice)}</Text>
-                </View>
-                <Text style={styles.title}>{r.productName}</Text>
-                <Text style={styles.metaText}>
-                  {r.pickupLocation} → {r.dropLocation} ({r.distanceKm} km)
-                </Text>
-                <Text style={styles.metaText}>
-                  {r.transporterName} · {r.vehicleType} · {formatQty(r.quantity, r.unit)}
-                </Text>
-                {r.status === 'requested' ? (
-                  <View style={[styles.row2, { marginTop: spacing.md }]}>
-                    <PrimaryButton
-                      title="Reject"
-                      size="sm"
-                      variant="secondary"
-                      onPress={() => updateStatus(r.id, 'rejected')}
-                      style={{ flex: 1 }}
-                    />
-                    <PrimaryButton
-                      title="Accept Job"
-                      size="sm"
-                      onPress={() => updateStatus(r.id, 'accepted')}
-                      style={{ flex: 1 }}
-                    />
+            liveRequests.map((sh) => {
+              const isTransporterOwner = sh.requestedTransporterBusinessId === currentBiz?.id;
+              const chosenVehId = selectedVehicleByShip[sh.id] || sh.vehicleId || myTrn?.vehicles[0]?.id || '';
+              const statusTone =
+                sh.transportStatus === 'accepted' || sh.transportStatus === 'delivered'
+                  ? 'success'
+                  : sh.transportStatus === 'declined'
+                  ? 'error'
+                  : 'warning';
+              return (
+                <Card
+                  key={sh.id}
+                  onPress={() => navigation.navigate('ShipmentDetail', { shipmentId: sh.id })}
+                >
+                  <View style={styles.rowBetween}>
+                    <Badge label={(sh.transportStatus || sh.status).toUpperCase()} tone={statusTone} />
+                    <Text style={styles.priceText}>{sh.orderNumber}</Text>
                   </View>
-                ) : null}
-              </Card>
-            ))
+                  <Text style={styles.title}>{sh.productName}</Text>
+                  <Text style={styles.metaText}>
+                    Pickup: {sh.sourceName} ({sh.sourceCity}) → Drop: {sh.destinationName} ({sh.destinationCity})
+                  </Text>
+                  <Text style={styles.metaText}>
+                    Qty: {formatQty(sh.quantity, sh.unit)}
+                    {sh.totalWeight ? ` · Weight: ${sh.totalWeight} ${sh.weightUnit || 'kg'}` : ''}
+                  </Text>
+                  {sh.pickupDate ? (
+                    <Text style={styles.metaText}>
+                      Pickup: {sh.pickupDate} {sh.pickupTime ? `at ${sh.pickupTime}` : ''}
+                    </Text>
+                  ) : null}
+                  {sh.vehicleLabel ? (
+                    <Text style={styles.metaText}>Vehicle: {sh.vehicleLabel}</Text>
+                  ) : null}
+
+                  {isTransporterOwner && sh.transportStatus === 'requested' && myTrn ? (
+                    <View style={{ marginTop: spacing.sm, gap: spacing.xs }}>
+                      <Text style={styles.metaText}>Select Vehicle:</Text>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                        {myTrn.vehicles.map((v) => (
+                          <Chip
+                            key={v.id}
+                            label={`${v.registrationNumber} (${v.capacityValue} ${v.capacityUnit})`}
+                            selected={chosenVehId === v.id}
+                            onPress={() => setSelectedVehicleByShip((m) => ({ ...m, [sh.id]: v.id }))}
+                          />
+                        ))}
+                      </View>
+                      <View style={[styles.row2, { marginTop: spacing.sm }]}>
+                        <PrimaryButton
+                          title="Decline"
+                          size="sm"
+                          variant="secondary"
+                          loading={busyId === sh.id}
+                          onPress={async () => {
+                            setBusyId(sh.id);
+                            await respondToTransportAssignment({ shipmentId: sh.id, accept: false });
+                            setBusyId(null);
+                          }}
+                          style={{ flex: 1 }}
+                        />
+                        <PrimaryButton
+                          title="Accept Request"
+                          size="sm"
+                          loading={busyId === sh.id}
+                          onPress={async () => {
+                            const v = myTrn.vehicles.find((x) => x.id === chosenVehId) || myTrn.vehicles[0];
+                            setBusyId(sh.id);
+                            const r = await respondToTransportAssignment({
+                              shipmentId: sh.id,
+                              accept: true,
+                              vehicleId: v?.id,
+                              vehicleLabel: v ? `${v.registrationNumber} (${v.capacityValue} ${v.capacityUnit})` : undefined,
+                              vehicleType: v?.vehicleType,
+                              vehicleNumber: v?.registrationNumber,
+                            });
+                            setBusyId(null);
+                            if (!r.ok) Alert.alert('Error', r.error);
+                            else Alert.alert('Accepted', `Assigned ${v?.registrationNumber}. Wait for supplier dispatch & bill.`);
+                          }}
+                          style={{ flex: 1 }}
+                        />
+                      </View>
+                    </View>
+                  ) : null}
+                </Card>
+              );
+            })
           )}
         </Screen>
       </Screen>

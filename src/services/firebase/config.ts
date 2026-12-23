@@ -108,9 +108,9 @@ export async function setAIApiBaseUrl(nextUrl: string | null): Promise<string> {
 }
 
 export const AUTO_LOGIN_CONFIG = {
-  enabled: process.env.EXPO_PUBLIC_AUTO_LOGIN !== 'false',
-  email: process.env.EXPO_PUBLIC_AUTO_LOGIN_EMAIL?.trim() || 'aarav@kaveritextiles.in',
-  password: process.env.EXPO_PUBLIC_AUTO_LOGIN_PASSWORD || 'password123',
+  enabled: process.env.EXPO_PUBLIC_AUTO_LOGIN === 'true' && Boolean(process.env.EXPO_PUBLIC_AUTO_LOGIN_EMAIL && process.env.EXPO_PUBLIC_AUTO_LOGIN_PASSWORD),
+  email: process.env.EXPO_PUBLIC_AUTO_LOGIN_EMAIL?.trim() || '',
+  password: process.env.EXPO_PUBLIC_AUTO_LOGIN_PASSWORD || '',
 };
 
 let cachedApp: FirebaseApp | null = null;

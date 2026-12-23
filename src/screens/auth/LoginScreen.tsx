@@ -15,11 +15,10 @@ import { colors, radius, spacing, typography } from '../../theme';
 import { validateEmailOrMobile } from '../../utils/validation';
 import { Card, DemoBanner, InputField, PrimaryButton, Screen } from '../../components/common/UI';
 
-const DEMO_ACCOUNTS = [
-  { label: 'Buyer / Mfg / Supplier', email: 'aarav@kaveritextiles.in', pass: 'password123' },
-  { label: 'Raw Cotton Supplier', email: 'priya@saurashtracotton.in', pass: 'password123' },
-  { label: 'Transporter', email: 'vikram@deshlogistics.in', pass: 'password123' },
-  { label: 'Warehouse Operator', email: 'meera@southhubwarehouse.in', pass: 'password123' },
+const ROLE_SIGN_IN_HINTS = [
+  { label: 'Retailer (abc)', email: 'abc@gmail.com' },
+  { label: "Supplier (Jash's Cotton Textiles)", email: 'def@gmail.com' },
+  { label: 'Transporter (xyz Transport)', email: 'xyz@gmail.com' },
 ];
 
 export function LoginScreen({ navigation, route }: any) {
@@ -83,7 +82,7 @@ export function LoginScreen({ navigation, route }: any) {
           <InputField
             label="Email or Mobile Number"
             required
-            placeholder="e.g. aarav@kaveritextiles.in"
+            placeholder="e.g. abc@gmail.com"
             value={identifier}
             onChangeText={(t) => {
               setIdentifier(t);
@@ -156,22 +155,21 @@ export function LoginScreen({ navigation, route }: any) {
         </Card>
 
         <DemoBanner
-          text="Frontend-only demo authentication. Accounts are stored locally for demonstration — never treated as production security."
+          text="Sign in using your Firebase Authentication email and password."
           style={{ marginTop: spacing.lg }}
         />
 
-        {/* Quick demo credential chips */}
+        {/* Quick email prefill chips (no passwords stored in app code) */}
         <View style={styles.demoBlock}>
-          <Text style={styles.demoTitle}>Tap to prefill a demo stakeholder account</Text>
+          <Text style={styles.demoTitle}>Tap to prefill registered email</Text>
           <View style={styles.demoGrid}>
-            {DEMO_ACCOUNTS.map((acc) => (
+            {ROLE_SIGN_IN_HINTS.map((acc) => (
               <TouchableOpacity
                 key={acc.email}
                 activeOpacity={0.8}
                 style={styles.demoChip}
                 onPress={() => {
                   setIdentifier(acc.email);
-                  setPassword(acc.pass);
                   setErrors({});
                 }}
               >

@@ -13,7 +13,7 @@
       "credentialsSource": "local",
       "env": {
         "EXPO_PUBLIC_AI_API_URL": "https://supplysync-ai-backend-1k4y.onrender.com",
-        "EXPO_PUBLIC_AUTO_LOGIN": "true"
+        "EXPO_PUBLIC_AUTO_LOGIN": "false"
       },
       "android": {
         "buildType": "apk"
@@ -23,7 +23,7 @@
       "credentialsSource": "local",
       "env": {
         "EXPO_PUBLIC_AI_API_URL": "https://supplysync-ai-backend-1k4y.onrender.com",
-        "EXPO_PUBLIC_AUTO_LOGIN": "true"
+        "EXPO_PUBLIC_AUTO_LOGIN": "false"
       },
       "android": {
         "buildType": "app-bundle"

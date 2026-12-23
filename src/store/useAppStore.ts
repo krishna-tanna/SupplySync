@@ -84,8 +84,11 @@ import {
   recordDispatchWithInvoice,
   recordReceivingAndVerify,
   registerWithFirebase,
+  rejectOrderBySupplier,
   requestPasswordResetEmail,
+  requestTransporterForOrder,
   respondToOrderAmendmentInFirestore,
+  respondToTransportRequest,
   startControlTowerRunViaBackend,
   startRealtimeBusinessSync,
   submitQuotationResponse,
@@ -98,6 +101,7 @@ import {
   updateDraftOrderInFirestore,
   updateOrderStatusWithReason,
   updateProduct,
+  updateShipmentStatus,
   upsertOpeningInventory,
   type BackendHealthStatus,
   type StartControlTowerRunInput,
@@ -173,6 +177,9 @@ export interface DispatchSubmitPayload {
   quantity: number;
   unit: MeasurementUnit;
   packageCount: number;
+  totalWeight?: number;
+  weightUnit?: string;
+  vehicleLabel?: string;
   batchNumber: string;
   invoiceReference: string;
   invoiceImageUri?: string;
@@ -282,6 +289,35 @@ interface AppState {
   sendQuotation: (orderId: string, quote: Omit<Quotation, 'id' | 'orderId' | 'status' | 'createdAt'>) => void;
   acceptOrderSide: (orderId: string, side: 'buyer' | 'supplier') => Promise<{ ok: boolean; error?: string; locked?: boolean }>;
   updateOrderStatus: (orderId: string, status: OrderStatus) => { ok: boolean; error?: string };
+  rejectOrder: (orderId: string, reason?: string) => Promise<{ ok: boolean; error?: string }>;
+  requestTransporter: (params: {
+    orderId: string;
+    transporterId: string;
+    transporterBusinessId: string;
+    transporterName: string;
+    pickupDate: string;
+    pickupTime: string;
+    totalWeight: number;
+    weightUnit: string;
+    vehicleId?: string;
+    vehicleLabel?: string;
+    notes?: string;
+  }) => Promise<{ ok: boolean; shipmentId?: string; error?: string }>;
+  respondToTransportAssignment: (params: {
+    shipmentId: string;
+    accept: boolean;
+    vehicleId?: string;
+    vehicleLabel?: string;
+    vehicleType?: string;
+    vehicleNumber?: string;
+    notes?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  advanceShipmentMilestone: (params: {
+    shipmentId: string;
+    status: 'picked_up' | 'in_transit' | 'delivered';
+    locationLabel: string;
+    notes?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   requestOrderAmendment: (
     orderId: string,
     amendment: { reason: string; proposedQuantity: number; proposedUnitPrice: number; proposedDeliveryDate: string }
@@ -1699,6 +1735,104 @@ export const useAppStore = create<AppState>((set, get) => ({
     return { ok: true };
   },
 
+  rejectOrder: async (orderId, reason) => {
+    const user = get().currentUser;
+    if (!user) return { ok: false, error: 'Authentication required.' };
+    try {
+      if (isFirebaseConfigured) {
+        await rejectOrderBySupplier({
+          actorUserId: user.id,
+          actorBusinessId: user.businessId,
+          orderId,
+          reason,
+        });
+      }
+      set((s) => ({
+        orders: s.orders.map((o) => (o.id === orderId ? { ...o, status: 'rejected', updatedAt: new Date().toISOString() } : o)),
+      }));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Failed to reject order.' };
+    }
+  },
+
+  requestTransporter: async (params) => {
+    const user = get().currentUser;
+    const order = get().orders.find((o) => o.id === params.orderId);
+    if (!user || !order) return { ok: false, error: 'Order or user not found.' };
+    try {
+      const supBiz = get().businesses.find((b) => b.id === order.supplierBusinessId);
+      const buyBiz = get().businesses.find((b) => b.id === order.buyerBusinessId);
+      const shp = await requestTransporterForOrder({
+        actorUserId: user.id,
+        actorBusinessId: user.businessId,
+        orderId: params.orderId,
+        transporterId: params.transporterId,
+        transporterBusinessId: params.transporterBusinessId,
+        transporterName: params.transporterName,
+        pickupLocation: {
+          label: supBiz?.name || order.supplierBusinessName,
+          city: supBiz?.city || 'Rajkot',
+          state: supBiz?.state || 'Gujarat',
+        },
+        destinationLocation: {
+          label: order.deliveryLocation || buyBiz?.city || order.buyerBusinessName,
+          city: buyBiz?.city || 'Rajkot',
+          state: buyBiz?.state || 'Gujarat',
+        },
+        pickupDate: params.pickupDate,
+        pickupTime: params.pickupTime,
+        totalWeight: params.totalWeight,
+        weightUnit: params.weightUnit,
+        vehicleId: params.vehicleId,
+        vehicleLabel: params.vehicleLabel,
+        notes: params.notes,
+      });
+      return { ok: true, shipmentId: shp.shipmentId };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Failed to request transporter.' };
+    }
+  },
+
+  respondToTransportAssignment: async (params) => {
+    const user = get().currentUser;
+    if (!user) return { ok: false, error: 'Authentication required.' };
+    try {
+      await respondToTransportRequest({
+        actorUserId: user.id,
+        actorBusinessId: user.businessId,
+        shipmentId: params.shipmentId,
+        accept: params.accept,
+        vehicleId: params.vehicleId,
+        vehicleLabel: params.vehicleLabel,
+        vehicleType: params.vehicleType,
+        vehicleNumber: params.vehicleNumber,
+        notes: params.notes,
+      });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Failed to respond to transport request.' };
+    }
+  },
+
+  advanceShipmentMilestone: async (params) => {
+    const user = get().currentUser;
+    if (!user) return { ok: false, error: 'Authentication required.' };
+    try {
+      await updateShipmentStatus({
+        actorUserId: user.id,
+        actorBusinessId: user.businessId,
+        shipmentId: params.shipmentId,
+        status: params.status,
+        locationLabel: params.locationLabel,
+        notes: params.notes,
+      });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Failed to update shipment milestone.' };
+    }
+  },
+
   requestOrderAmendment: (orderId, amendment) => {
     const biz = get().getCurrentBusiness();
     const user = get().currentUser;
@@ -2155,6 +2289,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         quantity: payload.quantity,
         unit: payload.unit,
         packageCount: payload.packageCount,
+        totalWeight: payload.totalWeight,
+        weightUnit: payload.weightUnit,
+        vehicleLabel: payload.vehicleLabel,
+        dispatchDate: payload.dispatchDate,
+        dispatchTime: payload.dispatchTime,
         batchNumber: payload.batchNumber || shipment.batchNumber,
         senderName: payload.senderName,
         transporterName: payload.transporterName,

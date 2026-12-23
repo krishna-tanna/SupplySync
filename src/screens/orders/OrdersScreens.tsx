@@ -53,13 +53,6 @@ export function OrdersListScreen({ navigation, route }: any) {
           title="Order Management"
           subtitle="Quotations, locked confirmations & amendments"
           onBack={() => navigation.goBack()}
-          right={
-            <PrimaryButton
-              title="+ New"
-              size="sm"
-              onPress={() => navigation.navigate('JourneyTab')}
-            />
-          }
         />
         <ScrollView
           horizontal
@@ -84,10 +77,8 @@ export function OrdersListScreen({ navigation, route }: any) {
           {filtered.length === 0 ? (
             <EmptyState
               icon="receipt-outline"
-              title="No orders in this view"
-              message="Start a Purchase, Sales, or Transfer journey to create an order."
-              actionTitle="Start Journey"
-              onAction={() => navigation.navigate('JourneyTab')}
+              title="No orders yet"
+              message="No orders yet. Your orders will appear here."
             />
           ) : (
             filtered.map((ord) => {
@@ -143,6 +134,9 @@ export function OrderDetailScreen({ navigation, route }: any) {
   const sendQuotation = useAppStore((s) => s.sendQuotation);
   const updateDraftOrder = useAppStore((s) => s.updateDraftOrder);
   const updateOrderStatus = useAppStore((s) => s.updateOrderStatus);
+  const rejectOrder = useAppStore((s) => s.rejectOrder);
+  const requestTransporter = useAppStore((s) => s.requestTransporter);
+  const transporters = useAppStore((s) => s.transporters);
   const requestOrderAmendment = useAppStore((s) => s.requestOrderAmendment);
   const respondToAmendment = useAppStore((s) => s.respondToAmendment);
   const createShipmentForOrder = useAppStore((s) => s.createShipmentForOrder);
@@ -150,6 +144,16 @@ export function OrderDetailScreen({ navigation, route }: any) {
   const [fetchedOrderId, setFetchedOrderId] = useState<string | null>(null);
   const loadingOrder = Boolean(!order && orderId && fetchedOrderId !== orderId);
   const [actionLoading, setActionLoading] = useState(false);
+
+  // Transporter suggestion / request modal (Step 3)
+  const [transportModal, setTransportModal] = useState(false);
+  const [selectedTrnId, setSelectedTrnId] = useState<string>('');
+  const [selectedVehId, setSelectedVehId] = useState<string>('');
+  const [pickupDate, setPickupDate] = useState('2026-12-24');
+  const [pickupTime, setPickupTime] = useState('10:00 AM');
+  const [totalWeight, setTotalWeight] = useState(order ? String(order.item.quantity) : '100');
+  const [weightUnit, setWeightUnit] = useState('kg');
+  const [transportNotes, setTransportNotes] = useState('');
 
   const [quoteModal, setQuoteModal] = useState(false);
   const [qPrice, setQPrice] = useState(order ? String(order.item.unitPrice) : '');
@@ -292,76 +296,242 @@ export function OrderDetailScreen({ navigation, route }: any) {
             />
           </Card>
 
-          {/* Actions */}
+          {/* Actions (Role-Aware) */}
           <Card>
             <Text style={styles.secHeading}>Workflow Actions</Text>
-            {!order.isLocked ? (
-              <View style={{ gap: spacing.sm }}>
-                <PrimaryButton
-                  title={order.buyerConfirmed ? 'Simulate Supplier Confirm & Lock' : 'Confirm Order (Buyer)'}
-                  icon="checkmark-circle-outline"
-                  loading={actionLoading}
-                  disabled={actionLoading}
-                  onPress={() => handleConfirm(order.buyerConfirmed ? 'supplier' : 'buyer')}
-                />
-                <PrimaryButton
-                  title="Send / Revise Quotation"
-                  icon="pricetag-outline"
-                  variant="outline"
-                  onPress={() => {
-                    setQPrice(String(order.item.unitPrice));
-                    setQQty(String(order.item.quantity));
-                    setQuoteModal(true);
-                  }}
-                />
-                <PrimaryButton
-                  title="Quick Adjust Qty (+10)"
-                  icon="create-outline"
-                  variant="secondary"
-                  onPress={() => {
-                    const res = updateDraftOrder(order.id, { quantity: order.item.quantity + 10 });
-                    if (!res.ok) Alert.alert('Locked', res.error);
-                  }}
-                />
-              </View>
-            ) : (
-              <View style={{ gap: spacing.sm }}>
-                {order.shipmentId ? (
-                  <PrimaryButton
-                    title="Open Shipment Tracking & Verification"
-                    icon="navigate-outline"
-                    onPress={() => navigation.navigate('ShipmentDetail', { shipmentId: order.shipmentId })}
-                  />
-                ) : (
-                  <PrimaryButton
-                    title="Prepare Shipment & Dispatch Bill"
-                    icon="cube-outline"
-                    loading={actionLoading}
-                    disabled={actionLoading}
-                    onPress={handleCreateShipment}
-                  />
-                )}
-                <PrimaryButton
-                  title="Request Order Amendment (New Version)"
-                  icon="git-branch-outline"
-                  variant="outline"
-                  onPress={() => {
-                    setAQty(String(order.item.quantity));
-                    setAPrice(String(order.item.unitPrice));
-                    setADate(order.requiredDeliveryDate || '2026-12-28');
-                    setAmendModal(true);
-                  }}
-                />
-                {['confirmed', 'preparing_for_dispatch'].includes(order.status) ? (
-                  <PrimaryButton
-                    title="Cancel Order (Release Stock)"
-                    icon="close-circle-outline"
-                    variant="secondary"
-                    onPress={() => setCancelConfirm(true)}
-                  />
-                ) : null}
-              </View>
-            )}
+            {(() => {
+              const isSupplierParty = currentBiz?.id === order.supplierBusinessId;
+              const isBuyerParty = currentBiz?.id === order.buyerBusinessId;
+              const isTransporterParty = currentBiz?.id === order.transporterBusinessId;
+              const activeTrn = transporters.find((t) => t.id === selectedTrnId) || transporters[0];
+
+              if (order.status === 'rejected' || order.status === 'cancelled') {
+                return (
+                  <Text style={styles.ordSub}>
+                    This order is {order.status}. No further actions are available.
+                  </Text>
+                );
+              }
+
+              if (!order.isLocked) {
+                return (
+                  <View style={{ gap: spacing.sm }}>
+                    {isSupplierParty ? (
+                      <>
+                        <PrimaryButton
+                          title="Accept Purchase Order"
+                          icon="checkmark-circle-outline"
+                          loading={actionLoading}
+                          disabled={actionLoading}
+                          onPress={() => handleConfirm('supplier')}
+                        />
+                        <PrimaryButton
+                          title="Reject Purchase Order"
+                          icon="close-circle-outline"
+                          variant="danger"
+                          disabled={actionLoading}
+                          onPress={async () => {
+                            setActionLoading(true);
+                            const r = await rejectOrder(order.id, 'Rejected by supplier.');
+                            setActionLoading(false);
+                            if (!r.ok) Alert.alert('Error', r.error);
+                          }}
+                        />
+                      </>
+                    ) : isBuyerParty ? (
+                      <>
+                        {!order.buyerConfirmed ? (
+                          <PrimaryButton
+                            title="Confirm Order (Buyer)"
+                            icon="checkmark-circle-outline"
+                            loading={actionLoading}
+                            disabled={actionLoading}
+                            onPress={() => handleConfirm('buyer')}
+                          />
+                        ) : (
+                          <DemoBanner text={`Waiting for ${order.supplierBusinessName} to accept or reject this purchase order.`} />
+                        )}
+                      </>
+                    ) : (
+                      <DemoBanner text="Awaiting supplier acceptance before transportation coordination begins." />
+                    )}
+                    {(isSupplierParty || isBuyerParty) && (
+                      <PrimaryButton
+                        title="Send / Revise Quotation"
+                        icon="pricetag-outline"
+                        variant="outline"
+                        onPress={() => {
+                          setQPrice(String(order.item.unitPrice));
+                          setQQty(String(order.item.quantity));
+                          setQuoteModal(true);
+                        }}
+                      />
+                    )}
+                  </View>
+                );
+              }
+
+              return (
+                <View style={{ gap: spacing.sm }}>
+                  {order.transporterName ? (
+                    <View style={styles.snapshotBox}>
+                      <Ionicons name="bus-outline" size={16} color={colors.info} />
+                      <Text style={styles.snapshotText}>
+                        Transporter: {order.transporterName}
+                        {order.vehicleLabel ? ` · ${order.vehicleLabel}` : ''}
+                        {order.transportStatus ? ` (${order.transportStatus.toUpperCase()})` : ''}
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  {isSupplierParty && (!order.transportStatus || order.transportStatus === 'declined') ? (
+                    <PrimaryButton
+                      title={transporters[0] ? `Request Transporter (${transporters[0].businessName})` : 'Request Transporter'}
+                      icon="bus-outline"
+                      loading={actionLoading}
+                      disabled={actionLoading || transporters.length === 0}
+                      onPress={() => {
+                        if (transporters[0]) setSelectedTrnId(transporters[0].id);
+                        setTotalWeight(String(order.item.quantity));
+                        setTransportModal(true);
+                      }}
+                    />
+                  ) : null}
+
+                  {order.shipmentId ? (
+                    <PrimaryButton
+                      title={
+                        isSupplierParty
+                          ? 'Open Shipment & Dispatch Bill'
+                          : isTransporterParty
+                          ? 'Open Shipment & Update Delivery'
+                          : 'Track Shipment & Verify Receipt'
+                      }
+                      icon="navigate-outline"
+                      onPress={() => navigation.navigate('ShipmentDetail', { shipmentId: order.shipmentId })}
+                    />
+                  ) : isSupplierParty ? (
+                    <PrimaryButton
+                      title="Prepare Shipment Directly"
+                      icon="cube-outline"
+                      variant="outline"
+                      loading={actionLoading}
+                      disabled={actionLoading}
+                      onPress={handleCreateShipment}
+                    />
+                  ) : null}
+
+                  {isBuyerParty && !order.shipmentId && !order.transporterName ? (
+                    <DemoBanner text={`Order accepted! Waiting for ${order.supplierBusinessName} to coordinate transportation.`} />
+                  ) : null}
+
+                  {(isBuyerParty || isSupplierParty) && (
+                    <PrimaryButton
+                      title="Request Order Amendment (New Version)"
+                      icon="git-branch-outline"
+                      variant="outline"
+                      onPress={() => {
+                        setAQty(String(order.item.quantity));
+                        setAPrice(String(order.item.unitPrice));
+                        setADate(order.requiredDeliveryDate || '2026-12-28');
+                        setAmendModal(true);
+                      }}
+                    />
+                  )}
+                  {(isBuyerParty || isSupplierParty) && ['confirmed', 'preparing_for_dispatch'].includes(order.status) ? (
+                    <PrimaryButton
+                      title="Cancel Order (Release Stock)"
+                      icon="close-circle-outline"
+                      variant="secondary"
+                      onPress={() => setCancelConfirm(true)}
+                    />
+                  ) : null}
+
+                  {/* Transporter Request Modal */}
+                  <Modal visible={transportModal} transparent animationType="slide" onRequestClose={() => setTransportModal(false)}>
+                    <Pressable style={styles.modalOverlay} onPress={() => setTransportModal(false)}>
+                      <Pressable style={styles.modalSheet} onPress={(e) => e.stopPropagation()}>
+                        <Text style={styles.bigTitle}>Request Transportation</Text>
+                        <Text style={styles.ordSub}>
+                          Order {order.orderNumber} · {order.item.productName} ({formatQty(order.item.quantity, order.item.unit)})
+                        </Text>
+                        <Text style={[styles.noteText, { fontWeight: '700', marginTop: spacing.sm }]}>Available Transporter</Text>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginVertical: 6 }}>
+                          {transporters.map((t) => (
+                            <Chip
+                              key={t.id}
+                              label={t.businessName}
+                              selected={(selectedTrnId || transporters[0]?.id) === t.id}
+                              onPress={() => { setSelectedTrnId(t.id); setSelectedVehId(''); }}
+                            />
+                          ))}
+                        </View>
+                        {activeTrn?.vehicles?.length ? (
+                          <>
+                            <Text style={[styles.noteText, { fontWeight: '700' }]}>Optional Vehicle Suggestion</Text>
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginVertical: 6 }}>
+                              {activeTrn.vehicles.map((v) => (
+                                <Chip
+                                  key={v.id}
+                                  label={`${v.registrationNumber} (${v.capacityValue} ${v.capacityUnit})`}
+                                  selected={selectedVehId === v.id}
+                                  onPress={() => setSelectedVehId(selectedVehId === v.id ? '' : v.id)}
+                                />
+                              ))}
+                            </View>
+                          </>
+                        ) : null}
+                        <View style={styles.row2}>
+                          <InputField label="Pickup Date" value={pickupDate} onChangeText={setPickupDate} containerStyle={{ flex: 1 }} />
+                          <InputField label="Pickup Time" value={pickupTime} onChangeText={setPickupTime} containerStyle={{ flex: 1 }} />
+                        </View>
+                        <View style={styles.row2}>
+                          <InputField label="Total Weight" keyboardType="numeric" value={totalWeight} onChangeText={setTotalWeight} containerStyle={{ flex: 1 }} />
+                          <InputField label="Weight Unit" value={weightUnit} onChangeText={setWeightUnit} containerStyle={{ flex: 1 }} />
+                        </View>
+                        <InputField label="Instructions" value={transportNotes} onChangeText={setTransportNotes} placeholder="Loading bay or pickup notes..." />
+                        <View style={styles.row2}>
+                          <PrimaryButton title="Cancel" variant="secondary" onPress={() => setTransportModal(false)} style={{ flex: 1 }} />
+                          <PrimaryButton
+                            title="Send Request"
+                            loading={actionLoading}
+                            onPress={async () => {
+                              if (!activeTrn) return;
+                              const veh = activeTrn.vehicles.find((v) => v.id === selectedVehId);
+                              setActionLoading(true);
+                              const res = await requestTransporter({
+                                orderId: order.id,
+                                transporterId: activeTrn.id,
+                                transporterBusinessId: activeTrn.businessId,
+                                transporterName: activeTrn.businessName,
+                                pickupDate: pickupDate.trim() || '2026-12-24',
+                                pickupTime: pickupTime.trim() || '10:00 AM',
+                                totalWeight: Number(totalWeight) || order.item.quantity,
+                                weightUnit: weightUnit.trim() || 'kg',
+                                vehicleId: veh?.id,
+                                vehicleLabel: veh ? `${veh.registrationNumber} (${veh.capacityValue} ${veh.capacityUnit})` : undefined,
+                                notes: transportNotes.trim() || undefined,
+                              });
+                              setActionLoading(false);
+                              setTransportModal(false);
+                              if (!res.ok) {
+                                Alert.alert('Error', res.error || 'Could not send transport request.');
+                                return;
+                              }
+                              Alert.alert(
+                                'Transporter Requested',
+                                `Request sent to ${activeTrn.businessName}. Retailer has been notified that ${activeTrn.businessName} has been suggested.`
+                              );
+                            }}
+                            style={{ flex: 1 }}
+                          />
+                        </View>
+                      </Pressable>
+                    </Pressable>
+                  </Modal>
+                </View>
+              );
+            })()}
           </Card>
 
           {/* Quotations */}

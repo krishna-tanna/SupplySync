@@ -94,8 +94,10 @@ rules_version = '2';
 //      - rejectionReason, cancellationReason: string|null (optional, <= 1000 chars)
 //      - orderNumber, sku, dispatchTimeDays, deliveryLocation, requiredDeliveryDate,
 //        expectedBudget, paymentTerms, remarks, sourceWarehouseId, destinationWarehouseId,
-//        transporterBusinessId, transporterName, buyerConfirmed, supplierConfirmed,
-//        isLocked, shipmentId, amendments, confirmedSnapshot (optional workflow fields)
+//        transporterBusinessId, transporterName, vehicleId, vehicleLabel,
+//        pickupDate, pickupTime, totalWeight, weightUnit, transportStatus,
+//        buyerConfirmed, supplierConfirmed, isLocked, shipmentId, amendments,
+//        confirmedSnapshot (optional workflow fields)
 //      - createdAt: timestamp (required, immutable)
 //      - updatedAt: timestamp (required)
 //      - confirmedAt: timestamp|null (frozen once isLocked==true)
@@ -135,8 +137,12 @@ rules_version = '2';
 //    Fields:
 //      - shipmentId: string (required, immutable, == doc ID)
 //      - orderId, buyerBusinessId, supplierBusinessId: string (required, immutable)
-//      - transporterId, currentResponsibleBusinessId: string|null (optional)
-//      - vehicleType, vehicleNumber: string|null (optional)
+//      - transporterId, requestedTransporterBusinessId, currentResponsibleBusinessId: string|null (optional)
+//      - vehicleId, vehicleLabel, vehicleType, vehicleNumber: string|null (optional)
+//      - pickupDate, pickupTime, weightUnit, transportStatus, billNumber,
+//        dispatchDate, dispatchTime, dispatchRemarks, receiptOutcome, receivedAt (optional)
+//      - totalWeight, orderedQuantity, dispatchedQuantity, receivedQuantity: number|null (optional, >= 0)
+//      - discrepancyFlag: bool|null (optional)
 //      - deliveryCharges: number|null (optional, >= 0)
 //      - pickupLocation, destinationLocation: LocationMap (required)
 //      - estimatedDeliveryTime: timestamp|string|null (optional)
@@ -374,7 +380,47 @@ service cloud.firestore {
         hasActiveMembership(shipment.supplierBusinessId) ||
         (('currentResponsibleBusinessId' in shipment) &&
           shipment.currentResponsibleBusinessId != null &&
-          hasActiveMembership(shipment.currentResponsibleBusinessId));
+          hasActiveMembership(shipment.currentResponsibleBusinessId)) ||
+        (('requestedTransporterBusinessId' in shipment) &&
+          shipment.requestedTransporterBusinessId != null &&
+          hasActiveMembership(shipment.requestedTransporterBusinessId));
+    }
+
+    function isShipmentEventParty(shipment, businessId) {
+      return businessId == shipment.buyerBusinessId ||
+        businessId == shipment.supplierBusinessId ||
+        (
+          'currentResponsibleBusinessId' in shipment &&
+          shipment.currentResponsibleBusinessId != null &&
+          businessId == shipment.currentResponsibleBusinessId
+        ) ||
+        (
+          'requestedTransporterBusinessId' in shipment &&
+          shipment.requestedTransporterBusinessId != null &&
+          businessId == shipment.requestedTransporterBusinessId
+        );
+    }
+
+    function canUpdateOrder(existing, next) {
+      let isBuyerOrSupplier = hasActiveMembership(existing.buyerBusinessId) ||
+        hasActiveMembership(existing.supplierBusinessId);
+      let isTransporterOnly = !isBuyerOrSupplier &&
+        'transporterBusinessId' in existing &&
+        existing.transporterBusinessId != null &&
+        hasActiveMembership(existing.transporterBusinessId);
+      return isBuyerOrSupplier || (
+        isTransporterOnly &&
+        next.diff(existing).affectedKeys().hasOnly([
+          'transporterBusinessId', 'transporterName', 'vehicleId',
+          'vehicleLabel', 'transportStatus', 'orderStatus',
+          'shipmentId', 'updatedAt'
+        ]) &&
+        (
+          !('transporterBusinessId' in next) ||
+          next.transporterBusinessId == null ||
+          next.transporterBusinessId == existing.transporterBusinessId
+        )
+      );
     }
 
     // ===============================================================
@@ -680,7 +726,7 @@ service cloud.firestore {
     }
 
     // Streamlined order validator keeps worst-case evaluation comfortably under
-    // Cloud Firestore's 1,000-expression limit even with all 44 fields populated.
+    // Cloud Firestore's 1,000-expression limit even with all fields populated.
     function isValidOrderCore(d, orderId) {
       let k = d.keys();
       return k.hasAll([
@@ -698,10 +744,11 @@ service cloud.firestore {
           'rejectionReason', 'cancellationReason', 'sku', 'dispatchTimeDays',
           'deliveryLocation', 'requiredDeliveryDate', 'expectedBudget',
           'paymentTerms', 'remarks', 'sourceWarehouseId', 'destinationWarehouseId',
-          'transporterBusinessId', 'transporterName', 'buyerConfirmed',
-          'supplierConfirmed', 'isLocked', 'shipmentId', 'amendments',
-          'confirmedSnapshot', 'createdAt', 'updatedAt', 'confirmedAt', 'cancelledAt',
-          'isDemoSeed', 'seedBatchId'
+          'transporterBusinessId', 'transporterName', 'vehicleId', 'vehicleLabel',
+          'pickupDate', 'pickupTime', 'totalWeight', 'weightUnit', 'transportStatus',
+          'buyerConfirmed', 'supplierConfirmed', 'isLocked', 'shipmentId',
+          'amendments', 'confirmedSnapshot', 'createdAt', 'updatedAt',
+          'confirmedAt', 'cancelledAt', 'isDemoSeed', 'seedBatchId'
         ]) &&
         d.orderId == orderId &&
         d.orderType in ['quotation_request', 'purchase_request', 'sales_proposal', 'warehouse_transfer'] &&
@@ -722,6 +769,8 @@ service cloud.firestore {
         ] &&
         d.createdAt is timestamp &&
         d.updatedAt is timestamp &&
+        (!('totalWeight' in d) || d.totalWeight == null || (d.totalWeight is number && d.totalWeight >= 0)) &&
+        (!('transportStatus' in d) || d.transportStatus == null || d.transportStatus in ['none', 'suggested', 'requested', 'accepted', 'declined', 'picked_up', 'in_transit', 'delivered']) &&
         (!('buyerConfirmed' in d) || d.buyerConfirmed is bool) &&
         (!('supplierConfirmed' in d) || d.supplierConfirmed is bool) &&
         (!('isLocked' in d) || d.isLocked is bool) &&
@@ -852,13 +901,17 @@ service cloud.firestore {
         k.hasOnly([
           'shipmentId', 'shipmentCode', 'orderId', 'orderNumber',
           'buyerBusinessId', 'supplierBusinessId', 'transporterId',
-          'currentResponsibleBusinessId', 'vehicleType', 'vehicleNumber',
-          'deliveryCharges', 'pickupLocation', 'destinationLocation',
-          'estimatedDeliveryTime', 'currentStatus', 'productName', 'quantity',
-          'unit', 'batchNumber', 'sourceName', 'destinationName',
-          'currentLocationLabel', 'latestUpdate', 'assignedTransporterName',
-          'driverName', 'progressPercent', 'distanceKm', 'invoice',
-          'waypoints', 'stages', 'disputeIds', 'createdAt', 'updatedAt',
+          'requestedTransporterBusinessId', 'currentResponsibleBusinessId',
+          'vehicleId', 'vehicleLabel', 'vehicleType', 'vehicleNumber',
+          'deliveryCharges', 'pickupDate', 'pickupTime', 'totalWeight',
+          'weightUnit', 'transportStatus', 'billNumber', 'orderedQuantity',
+          'dispatchedQuantity', 'dispatchDate', 'dispatchTime', 'dispatchRemarks',
+          'receivedQuantity', 'receiptOutcome', 'receivedAt', 'discrepancyFlag',
+          'pickupLocation', 'destinationLocation', 'estimatedDeliveryTime',
+          'currentStatus', 'productName', 'quantity', 'unit', 'batchNumber',
+          'sourceName', 'destinationName', 'currentLocationLabel', 'latestUpdate',
+          'assignedTransporterName', 'driverName', 'progressPercent', 'distanceKm',
+          'invoice', 'waypoints', 'stages', 'disputeIds', 'createdAt', 'updatedAt',
           'isDemoSeed', 'seedBatchId'
         ]) &&
         d.shipmentId == shipmentId &&
@@ -873,6 +926,12 @@ service cloud.firestore {
         d.createdAt is timestamp &&
         d.updatedAt is timestamp &&
         (!('deliveryCharges' in d) || d.deliveryCharges == null || (d.deliveryCharges is number && d.deliveryCharges >= 0)) &&
+        (!('totalWeight' in d) || d.totalWeight == null || (d.totalWeight is number && d.totalWeight >= 0)) &&
+        (!('orderedQuantity' in d) || d.orderedQuantity == null || (d.orderedQuantity is number && d.orderedQuantity >= 0)) &&
+        (!('dispatchedQuantity' in d) || d.dispatchedQuantity == null || (d.dispatchedQuantity is number && d.dispatchedQuantity >= 0)) &&
+        (!('receivedQuantity' in d) || d.receivedQuantity == null || (d.receivedQuantity is number && d.receivedQuantity >= 0)) &&
+        (!('discrepancyFlag' in d) || d.discrepancyFlag == null || d.discrepancyFlag is bool) &&
+        (!('transportStatus' in d) || d.transportStatus == null || d.transportStatus in ['requested', 'accepted', 'declined', 'picked_up', 'in_transit', 'delivered']) &&
         (!('quantity' in d) || d.quantity == null || (d.quantity is number && d.quantity >= 0)) &&
         (!('progressPercent' in d) || (d.progressPercent is number && d.progressPercent >= 0 && d.progressPercent <= 100)) &&
         (!('distanceKm' in d) || d.distanceKm == null || (d.distanceKm is number && d.distanceKm >= 0)) &&
@@ -1308,10 +1367,7 @@ service cloud.firestore {
         isValidOrder(request.resource.data, orderId);
 
       allow update: if isAuthenticated() &&
-        (
-          hasActiveMembership(resource.data.buyerBusinessId) ||
-          hasActiveMembership(resource.data.supplierBusinessId)
-        ) &&
+        canUpdateOrder(resource.data, request.resource.data) &&
         areImmutableFieldsUnchanged([
           'orderId', 'orderType', 'buyerBusinessId', 'supplierBusinessId',
           'buyerUserId', 'productId', 'createdAt', 'isDemoSeed', 'seedBatchId'
@@ -1424,6 +1480,11 @@ service cloud.firestore {
           'shipmentId', 'orderId', 'buyerBusinessId', 'supplierBusinessId', 'createdAt',
           'isDemoSeed', 'seedBatchId'
         ]) &&
+        (
+          areImmutableFieldsUnchanged(['requestedTransporterBusinessId']) ||
+          hasActiveMembership(resource.data.buyerBusinessId) ||
+          hasActiveMembership(resource.data.supplierBusinessId)
+        ) &&
         request.resource.data.updatedAt == request.time &&
         isValidShipmentUpdate(request.resource.data, shipmentId);
 
@@ -1448,10 +1509,9 @@ service cloud.firestore {
         request.resource.data.responsibleUserId == request.auth.uid &&
         isValidShipmentEvent(request.resource.data, eventId) &&
         exists(/databases/$(database)/documents/shipments/$(request.resource.data.shipmentId)) &&
-        (
-          request.resource.data.responsibleBusinessId == get(/databases/$(database)/documents/shipments/$(request.resource.data.shipmentId)).data.buyerBusinessId ||
-          request.resource.data.responsibleBusinessId == get(/databases/$(database)/documents/shipments/$(request.resource.data.shipmentId)).data.supplierBusinessId ||
-          request.resource.data.responsibleBusinessId == get(/databases/$(database)/documents/shipments/$(request.resource.data.shipmentId)).data.currentResponsibleBusinessId
+        isShipmentEventParty(
+          get(/databases/$(database)/documents/shipments/$(request.resource.data.shipmentId)).data,
+          request.resource.data.responsibleBusinessId
         ) &&
         request.resource.data.createdAt == request.time;
 

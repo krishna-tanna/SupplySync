@@ -57,3 +57,4 @@ credentials/
 .pytest_cache/
 .agents/
 .claude/
+backups/
