@@ -307,13 +307,6 @@ service cloud.firestore {
         email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
     }
 
-    function isValidDateString(dateStr) {
-      return dateStr is string &&
-        dateStr.size() >= 10 &&
-        dateStr.size() <= 64 &&
-        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}.*");
-    }
-
     function isValidList(list, maxSize) {
       return list is list && list.size() <= maxSize;
     }
@@ -322,8 +315,13 @@ service cloud.firestore {
       return mapData is map && mapData.keys().hasOnly(allowedKeys);
     }
 
-    function isTimestampOrNull(data, field) {
-      return !(field in data) || data[field] == null || data[field] is timestamp;
+    function hasNoSeedMeta(data) {
+      return !('isDemoSeed' in data) && !('seedBatchId' in data);
+    }
+
+    function isValidSeedMeta(data) {
+      return (!('isDemoSeed' in data) || data.isDemoSeed is bool) &&
+        (!('seedBatchId' in data) || (data.seedBatchId is string && data.seedBatchId.size() > 0 && data.seedBatchId.size() <= 64));
     }
 
     // ===============================================================
@@ -334,18 +332,32 @@ service cloud.firestore {
       return /databases/$(database)/documents/businessMemberships/$(userId + '__' + businessId);
     }
 
+    function isMemberActiveAt(p) {
+      return exists(p) && get(p).data.membershipStatus == 'active';
+    }
+
+    function hasPermData(m, permission) {
+      return m.membershipStatus == 'active' && permission in m.permissions;
+    }
+
+    function hasPermAt(p, permission) {
+      return exists(p) && hasPermData(get(p).data, permission);
+    }
+
     function hasActiveMembership(businessId) {
       return isAuthenticated() &&
         businessId is string &&
         businessId.size() > 0 &&
         businessId.size() <= 128 &&
-        exists(membershipPath(request.auth.uid, businessId)) &&
-        get(membershipPath(request.auth.uid, businessId)).data.membershipStatus == 'active';
+        isMemberActiveAt(membershipPath(request.auth.uid, businessId));
     }
 
     function hasBusinessPermission(businessId, permission) {
-      return hasActiveMembership(businessId) &&
-        permission in get(membershipPath(request.auth.uid, businessId)).data.permissions;
+      return isAuthenticated() &&
+        businessId is string &&
+        businessId.size() > 0 &&
+        businessId.size() <= 128 &&
+        hasPermAt(membershipPath(request.auth.uid, businessId), permission);
     }
 
     function isBusinessOwner(businessId) {
@@ -430,44 +442,6 @@ service cloud.firestore {
       ];
     }
 
-    function allowedOrderStatuses() {
-      return [
-        'request_submitted',
-        'pending_response',
-        'quotation_responded',
-        'negotiation',
-        'accepted',
-        'rejected',
-        'cancelled',
-        'confirmed',
-        'preparing_for_dispatch',
-        'dispatched',
-        'in_transit',
-        'arrived_at_warehouse',
-        'verification_pending',
-        'delivered',
-        'completed',
-        'disputed'
-      ];
-    }
-
-    function allowedShipmentStatuses() {
-      return [
-        'preparing',
-        'assigned',
-        'picked_up',
-        'dispatched',
-        'in_transit',
-        'at_warehouse',
-        'verification_pending',
-        'delayed',
-        'delivered',
-        'completed',
-        'disputed',
-        'cancelled'
-      ];
-    }
-
     function allowedShipmentEventTypes() {
       return [
         'order_confirmed',
@@ -507,34 +481,31 @@ service cloud.firestore {
     }
 
     function isValidLocation(loc) {
-      return isValidMap(loc, ['label', 'address', 'city', 'state', 'country', 'latitude', 'longitude']) &&
+      return loc is map &&
         loc.keys().hasAll(['label', 'city', 'state']) &&
-        isValidString(loc.label, 1, 200) &&
-        isOptionalString(loc, 'address', 0, 300) &&
-        isValidString(loc.city, 1, 100) &&
-        isValidString(loc.state, 1, 100) &&
-        isOptionalString(loc, 'country', 0, 100) &&
+        loc.keys().hasOnly(['label', 'address', 'city', 'state', 'country', 'latitude', 'longitude']) &&
+        loc.label is string &&
+        loc.city is string &&
+        loc.state is string &&
         (!('latitude' in loc) || loc.latitude == null || (loc.latitude is number && loc.latitude >= -90 && loc.latitude <= 90)) &&
         (!('longitude' in loc) || loc.longitude == null || (loc.longitude is number && loc.longitude >= -180 && loc.longitude <= 180));
     }
 
-    function isValidBusinessSnapshot(snap) {
-      return isValidMap(snap, [
+    function isValidBusinessSnapshot(s) {
+      return s is map &&
+        s.size() == 8 &&
+        s.keys().hasAll([
           'businessId', 'businessName', 'businessType', 'city', 'state',
           'phone', 'email', 'contactPerson'
         ]) &&
-        snap.keys().hasAll([
-          'businessId', 'businessName', 'businessType', 'city', 'state',
-          'phone', 'email', 'contactPerson'
-        ]) &&
-        isValidString(snap.businessId, 1, 128) &&
-        isValidString(snap.businessName, 1, 160) &&
-        isValidString(snap.businessType, 1, 60) &&
-        isValidString(snap.city, 1, 100) &&
-        isValidString(snap.state, 1, 100) &&
-        isValidString(snap.phone, 1, 30) &&
-        isValidEmail(snap.email) &&
-        isValidString(snap.contactPerson, 1, 120);
+        s.businessId is string &&
+        s.businessName is string &&
+        s.businessType is string &&
+        s.city is string &&
+        s.state is string &&
+        s.phone is string &&
+        s.email is string &&
+        s.contactPerson is string;
     }
 
     function isValidRoleDetails(details) {
@@ -567,7 +538,8 @@ service cloud.firestore {
         ]) &&
         hasOnlyAllowedFields([
           'uid', 'fullName', 'email', 'phone', 'activeBusinessId',
-          'activeRole', 'accountStatus', 'createdAt', 'updatedAt'
+          'activeRole', 'accountStatus', 'createdAt', 'updatedAt',
+          'isDemoSeed', 'seedBatchId'
         ]) &&
         data.uid == uid &&
         isValidString(data.fullName, 1, 120) &&
@@ -577,7 +549,8 @@ service cloud.firestore {
         (!('activeRole' in data) || data.activeRole == null || data.activeRole in allowedRoles()) &&
         data.accountStatus in ['active', 'suspended', 'deactivated'] &&
         data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        data.updatedAt is timestamp &&
+        isValidSeedMeta(data);
     }
 
     function isValidBusiness(data, businessId) {
@@ -588,7 +561,8 @@ service cloud.firestore {
         hasOnlyAllowedFields([
           'businessId', 'businessName', 'businessType', 'address', 'contactDetails',
           'description', 'businessStatus', 'ownerUserId', 'registrationNumber',
-          'roles', 'certifications', 'roleDetails', 'createdAt', 'updatedAt'
+          'roles', 'certifications', 'roleDetails', 'createdAt', 'updatedAt',
+          'isDemoSeed', 'seedBatchId'
         ]) &&
         data.businessId == businessId &&
         isValidString(data.businessName, 1, 160) &&
@@ -604,7 +578,8 @@ service cloud.firestore {
         (!('certifications' in data) || isValidList(data.certifications, 30)) &&
         (!('roleDetails' in data) || isValidRoleDetails(data.roleDetails)) &&
         data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        data.updatedAt is timestamp &&
+        isValidSeedMeta(data);
     }
 
     function isValidMembership(data, membershipId) {
@@ -614,7 +589,8 @@ service cloud.firestore {
         ]) &&
         hasOnlyAllowedFields([
           'membershipId', 'userId', 'businessId', 'roles', 'permissions',
-          'membershipStatus', 'joinedAt', 'updatedAt'
+          'membershipStatus', 'joinedAt', 'updatedAt',
+          'isDemoSeed', 'seedBatchId'
         ]) &&
         isValidString(data.userId, 1, 128) &&
         isValidString(data.businessId, 1, 128) &&
@@ -626,7 +602,8 @@ service cloud.firestore {
         data.permissions.hasOnly(allowedPermissions()) &&
         data.membershipStatus in ['active', 'invited', 'suspended', 'revoked'] &&
         data.joinedAt is timestamp &&
-        data.updatedAt is timestamp;
+        data.updatedAt is timestamp &&
+        isValidSeedMeta(data);
     }
 
     function isValidProduct(data, productId) {
@@ -641,7 +618,8 @@ service cloud.firestore {
           'MOQ', 'dispatchTime', 'listingStatus', 'businessName', 'ownerRole',
           'physicalQuantity', 'sku', 'locationCity', 'locationState',
           'additionalInfo', 'specifications', 'packaging', 'storageConditions',
-          'certifications', 'createdAt', 'updatedAt'
+          'certifications', 'createdAt', 'updatedAt',
+          'isDemoSeed', 'seedBatchId'
         ]) &&
         data.productId == productId &&
         isValidString(data.businessId, 1, 128) &&
@@ -671,58 +649,47 @@ service cloud.firestore {
         isOptionalString(data, 'storageConditions', 0, 500) &&
         isOptionalString(data, 'certifications', 0, 500) &&
         data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        data.updatedAt is timestamp &&
+        isValidSeedMeta(data);
     }
 
     function isValidQuotationDetails(qd) {
       return qd == null || (
-        isValidMap(qd, [
+        qd is map &&
+        qd.keys().hasOnly([
           'latestQuotationId', 'quotations', 'paymentTerms', 'validUntil',
           'transportCharge', 'dispatchTimeDays', 'notes'
         ]) &&
-        isOptionalString(qd, 'latestQuotationId', 0, 128) &&
-        (!('quotations' in qd) || isValidList(qd.quotations, 50)) &&
-        isOptionalString(qd, 'paymentTerms', 0, 200) &&
-        isOptionalString(qd, 'validUntil', 0, 64) &&
-        isOptionalNonNegativeNumber(qd, 'transportCharge') &&
-        isOptionalNonNegativeNumber(qd, 'dispatchTimeDays') &&
-        isOptionalString(qd, 'notes', 0, 2000)
+        (!('quotations' in qd) || (qd.quotations is list && qd.quotations.size() <= 50))
       );
     }
 
-    function isValidConfirmedSnapshot(snap) {
-      return snap == null || (
-        isValidMap(snap, [
+    function isValidConfirmedSnapshot(s) {
+      return s == null || (
+        s is map &&
+        s.size() == 10 &&
+        s.keys().hasAll([
           'confirmedAt', 'productName', 'quantity', 'unit', 'unitPrice',
           'totalPrice', 'dispatchTimeDays', 'deliveryLocation',
           'paymentTerms', 'deliveryDate'
         ]) &&
-        snap.keys().hasAll([
-          'confirmedAt', 'productName', 'quantity', 'unit', 'unitPrice',
-          'totalPrice', 'dispatchTimeDays', 'deliveryLocation',
-          'paymentTerms', 'deliveryDate'
-        ]) &&
-        isValidString(snap.confirmedAt, 1, 64) &&
-        isValidString(snap.productName, 1, 200) &&
-        snap.quantity is number && snap.quantity > 0 &&
-        isValidString(snap.unit, 1, 40) &&
-        snap.unitPrice is number && snap.unitPrice >= 0 &&
-        snap.totalPrice is number && snap.totalPrice >= 0 &&
-        snap.dispatchTimeDays is number && snap.dispatchTimeDays >= 0 &&
-        isValidString(snap.deliveryLocation, 0, 300) &&
-        isValidString(snap.paymentTerms, 0, 200) &&
-        isValidString(snap.deliveryDate, 0, 64)
+        s.quantity is number && s.quantity > 0 &&
+        s.unitPrice is number && s.unitPrice >= 0 &&
+        s.totalPrice is number && s.totalPrice >= 0
       );
     }
 
-    function isValidOrder(data, orderId) {
-      return hasRequiredFields([
+    // Streamlined order validator keeps worst-case evaluation comfortably under
+    // Cloud Firestore's 1,000-expression limit even with all 44 fields populated.
+    function isValidOrderCore(d, orderId) {
+      let k = d.keys();
+      return k.hasAll([
           'orderId', 'orderType', 'buyerBusinessId', 'supplierBusinessId',
           'buyerUserId', 'productId', 'productNameSnapshot', 'quantity', 'unit',
           'priceSnapshot', 'buyerBusinessSnapshot', 'supplierBusinessSnapshot',
           'orderStatus', 'createdAt', 'updatedAt'
         ]) &&
-        hasOnlyAllowedFields([
+        k.hasOnly([
           'orderId', 'orderNumber', 'orderType', 'buyerBusinessId',
           'supplierBusinessId', 'buyerUserId', 'supplierUserId', 'productId',
           'productNameSnapshot', 'productDescriptionSnapshot', 'quantity', 'unit',
@@ -733,50 +700,52 @@ service cloud.firestore {
           'paymentTerms', 'remarks', 'sourceWarehouseId', 'destinationWarehouseId',
           'transporterBusinessId', 'transporterName', 'buyerConfirmed',
           'supplierConfirmed', 'isLocked', 'shipmentId', 'amendments',
-          'confirmedSnapshot', 'createdAt', 'updatedAt', 'confirmedAt', 'cancelledAt'
+          'confirmedSnapshot', 'createdAt', 'updatedAt', 'confirmedAt', 'cancelledAt',
+          'isDemoSeed', 'seedBatchId'
         ]) &&
-        data.orderId == orderId &&
-        isOptionalString(data, 'orderNumber', 0, 80) &&
-        data.orderType in ['quotation_request', 'purchase_request', 'sales_proposal', 'warehouse_transfer'] &&
-        isValidString(data.buyerBusinessId, 1, 128) &&
-        isValidString(data.supplierBusinessId, 1, 128) &&
-        isValidString(data.buyerUserId, 1, 128) &&
-        isOptionalString(data, 'supplierUserId', 1, 128) &&
-        isValidString(data.productId, 1, 128) &&
-        isValidString(data.productNameSnapshot, 1, 200) &&
-        isOptionalString(data, 'productDescriptionSnapshot', 0, 3000) &&
-        data.quantity is number && data.quantity > 0 &&
-        isValidString(data.unit, 1, 40) &&
-        isOptionalNonNegativeNumber(data, 'agreedPrice') &&
-        data.priceSnapshot is number && data.priceSnapshot >= 0 &&
-        isOptionalNonNegativeNumber(data, 'totalAmount') &&
-        isValidBusinessSnapshot(data.buyerBusinessSnapshot) &&
-        isValidBusinessSnapshot(data.supplierBusinessSnapshot) &&
-        (!('quotationDetails' in data) || isValidQuotationDetails(data.quotationDetails)) &&
-        data.orderStatus in allowedOrderStatuses() &&
-        isOptionalString(data, 'rejectionReason', 0, 1000) &&
-        isOptionalString(data, 'cancellationReason', 0, 1000) &&
-        isOptionalString(data, 'sku', 0, 80) &&
-        isOptionalNonNegativeNumber(data, 'dispatchTimeDays') &&
-        isOptionalString(data, 'deliveryLocation', 0, 300) &&
-        isOptionalString(data, 'requiredDeliveryDate', 0, 64) &&
-        isOptionalNonNegativeNumber(data, 'expectedBudget') &&
-        isOptionalString(data, 'paymentTerms', 0, 200) &&
-        isOptionalString(data, 'remarks', 0, 2000) &&
-        isOptionalString(data, 'sourceWarehouseId', 1, 128) &&
-        isOptionalString(data, 'destinationWarehouseId', 1, 128) &&
-        isOptionalString(data, 'transporterBusinessId', 1, 128) &&
-        isOptionalString(data, 'transporterName', 0, 160) &&
-        (!('buyerConfirmed' in data) || data.buyerConfirmed is bool) &&
-        (!('supplierConfirmed' in data) || data.supplierConfirmed is bool) &&
-        (!('isLocked' in data) || data.isLocked is bool) &&
-        isOptionalString(data, 'shipmentId', 1, 128) &&
-        (!('amendments' in data) || isValidList(data.amendments, 50)) &&
-        (!('confirmedSnapshot' in data) || isValidConfirmedSnapshot(data.confirmedSnapshot)) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp &&
-        isTimestampOrNull(data, 'confirmedAt') &&
-        isTimestampOrNull(data, 'cancelledAt');
+        d.orderId == orderId &&
+        d.orderType in ['quotation_request', 'purchase_request', 'sales_proposal', 'warehouse_transfer'] &&
+        d.buyerBusinessId is string &&
+        d.supplierBusinessId is string &&
+        d.buyerUserId is string &&
+        d.productId is string &&
+        d.productNameSnapshot is string &&
+        d.quantity is number && d.quantity > 0 &&
+        d.unit is string &&
+        d.priceSnapshot is number && d.priceSnapshot >= 0 &&
+        d.orderStatus in [
+          'request_submitted', 'pending_response', 'quotation_responded',
+          'negotiation', 'accepted', 'rejected', 'cancelled', 'confirmed',
+          'preparing_for_dispatch', 'dispatched', 'in_transit',
+          'arrived_at_warehouse', 'verification_pending', 'delivered',
+          'completed', 'disputed'
+        ] &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp &&
+        (!('buyerConfirmed' in d) || d.buyerConfirmed is bool) &&
+        (!('supplierConfirmed' in d) || d.supplierConfirmed is bool) &&
+        (!('isLocked' in d) || d.isLocked is bool) &&
+        (!('amendments' in d) || (d.amendments is list && d.amendments.size() <= 50)) &&
+        (!('confirmedAt' in d) || d.confirmedAt == null || d.confirmedAt is timestamp) &&
+        (!('cancelledAt' in d) || d.cancelledAt == null || d.cancelledAt is timestamp) &&
+        isValidSeedMeta(d);
+    }
+
+    function isValidOrder(d, orderId) {
+      return isValidOrderCore(d, orderId) &&
+        isValidBusinessSnapshot(d.buyerBusinessSnapshot) &&
+        isValidBusinessSnapshot(d.supplierBusinessSnapshot) &&
+        (!('quotationDetails' in d) || isValidQuotationDetails(d.quotationDetails)) &&
+        (!('confirmedSnapshot' in d) || isValidConfirmedSnapshot(d.confirmedSnapshot));
+    }
+
+    function isValidOrderUpdate(d, orderId) {
+      let changed = d.diff(resource.data).affectedKeys();
+      return isValidOrderCore(d, orderId) &&
+        (!changed.hasAny(['buyerBusinessSnapshot']) || isValidBusinessSnapshot(d.buyerBusinessSnapshot)) &&
+        (!changed.hasAny(['supplierBusinessSnapshot']) || isValidBusinessSnapshot(d.supplierBusinessSnapshot)) &&
+        (!changed.hasAny(['quotationDetails']) || !('quotationDetails' in d) || isValidQuotationDetails(d.quotationDetails)) &&
+        (!changed.hasAny(['confirmedSnapshot']) || !('confirmedSnapshot' in d) || isValidConfirmedSnapshot(d.confirmedSnapshot));
     }
 
     function isValidWarehouse(data, warehouseId) {
@@ -789,7 +758,7 @@ service cloud.firestore {
           'capacity', 'contactDetails', 'warehouseStatus', 'operatorName',
           'usedCapacityTonnes', 'availableCapacityTonnes', 'storageType',
           'productCategories', 'incomingCount', 'outgoingCount',
-          'createdAt', 'updatedAt'
+          'createdAt', 'updatedAt', 'isDemoSeed', 'seedBatchId'
         ]) &&
         data.warehouseId == warehouseId &&
         isValidString(data.businessId, 1, 128) &&
@@ -807,7 +776,8 @@ service cloud.firestore {
         isOptionalNonNegativeNumber(data, 'incomingCount') &&
         isOptionalNonNegativeNumber(data, 'outgoingCount') &&
         data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        data.updatedAt is timestamp &&
+        isValidSeedMeta(data);
     }
 
     function isValidInventory(data, inventoryId) {
@@ -821,7 +791,7 @@ service cloud.firestore {
           'currentQuantity', 'reservedQuantity', 'availableQuantity',
           'unit', 'lastUpdatedAt', 'productName', 'sku', 'category',
           'warehouseName', 'incomingStock', 'outgoingStock', 'reorderLevel',
-          'safetyStock', 'unitCost', 'batches'
+          'safetyStock', 'unitCost', 'batches', 'isDemoSeed', 'seedBatchId'
         ]) &&
         isValidString(data.businessId, 1, 128) &&
         isValidString(data.warehouseId, 1, 128) &&
@@ -844,50 +814,42 @@ service cloud.firestore {
         isOptionalNonNegativeNumber(data, 'safetyStock') &&
         isOptionalNonNegativeNumber(data, 'unitCost') &&
         (!('batches' in data) || isValidList(data.batches, 200)) &&
-        data.lastUpdatedAt is timestamp;
+        data.lastUpdatedAt is timestamp &&
+        isValidSeedMeta(data);
     }
 
     function isValidShipmentInvoice(inv) {
       return inv == null || (
-        isValidMap(inv, [
-          'id', 'invoiceNumber', 'shipmentId', 'orderId', 'imageUri',
-          'externalInvoiceUrl', 'isUploadedFile', 'capturedAt', 'capturedBy',
-          'isDemoOcr', 'extractedProductName', 'extractedQuantity',
-          'extractedUnit', 'extractedPackageCount', 'extractedBatchNumber',
-          'extractedAmount'
-        ]) &&
+        inv is map &&
         inv.keys().hasAll([
           'id', 'invoiceNumber', 'shipmentId', 'orderId', 'capturedAt',
           'capturedBy', 'isDemoOcr', 'extractedProductName', 'extractedQuantity',
           'extractedUnit', 'extractedPackageCount', 'extractedBatchNumber',
           'extractedAmount'
         ]) &&
-        isValidString(inv.id, 1, 128) &&
-        isValidString(inv.invoiceNumber, 1, 120) &&
-        isValidString(inv.shipmentId, 1, 128) &&
-        isValidString(inv.orderId, 1, 128) &&
-        isOptionalString(inv, 'imageUri', 0, 2048) &&
-        isOptionalHttpUrl(inv, 'externalInvoiceUrl', 2048) &&
-        (!('isUploadedFile' in inv) || (inv.isUploadedFile is bool && inv.isUploadedFile == false)) &&
-        isValidString(inv.capturedAt, 1, 64) &&
-        isValidString(inv.capturedBy, 1, 128) &&
+        inv.keys().hasOnly([
+          'id', 'invoiceNumber', 'shipmentId', 'orderId', 'imageUri',
+          'externalInvoiceUrl', 'isUploadedFile', 'capturedAt', 'capturedBy',
+          'isDemoOcr', 'extractedProductName', 'extractedQuantity',
+          'extractedUnit', 'extractedPackageCount', 'extractedBatchNumber',
+          'extractedAmount'
+        ]) &&
+        (!('isUploadedFile' in inv) || inv.isUploadedFile == false) &&
         inv.isDemoOcr is bool &&
-        isValidString(inv.extractedProductName, 0, 200) &&
         inv.extractedQuantity is number && inv.extractedQuantity >= 0 &&
-        isValidString(inv.extractedUnit, 1, 40) &&
         inv.extractedPackageCount is number && inv.extractedPackageCount >= 0 &&
-        isValidString(inv.extractedBatchNumber, 0, 120) &&
         inv.extractedAmount is number && inv.extractedAmount >= 0
       );
     }
 
-    function isValidShipment(data, shipmentId) {
-      return hasRequiredFields([
+    function isValidShipmentCore(d, shipmentId) {
+      let k = d.keys();
+      return k.hasAll([
           'shipmentId', 'orderId', 'buyerBusinessId', 'supplierBusinessId',
           'pickupLocation', 'destinationLocation', 'currentStatus',
           'createdAt', 'updatedAt'
         ]) &&
-        hasOnlyAllowedFields([
+        k.hasOnly([
           'shipmentId', 'shipmentCode', 'orderId', 'orderNumber',
           'buyerBusinessId', 'supplierBusinessId', 'transporterId',
           'currentResponsibleBusinessId', 'vehicleType', 'vehicleNumber',
@@ -896,46 +858,43 @@ service cloud.firestore {
           'unit', 'batchNumber', 'sourceName', 'destinationName',
           'currentLocationLabel', 'latestUpdate', 'assignedTransporterName',
           'driverName', 'progressPercent', 'distanceKm', 'invoice',
-          'waypoints', 'stages', 'disputeIds', 'createdAt', 'updatedAt'
+          'waypoints', 'stages', 'disputeIds', 'createdAt', 'updatedAt',
+          'isDemoSeed', 'seedBatchId'
         ]) &&
-        data.shipmentId == shipmentId &&
-        isOptionalString(data, 'shipmentCode', 0, 80) &&
-        isValidString(data.orderId, 1, 128) &&
-        isOptionalString(data, 'orderNumber', 0, 80) &&
-        isValidString(data.buyerBusinessId, 1, 128) &&
-        isValidString(data.supplierBusinessId, 1, 128) &&
-        isOptionalString(data, 'transporterId', 1, 128) &&
-        isOptionalString(data, 'currentResponsibleBusinessId', 1, 128) &&
-        isOptionalString(data, 'vehicleType', 0, 80) &&
-        isOptionalString(data, 'vehicleNumber', 0, 60) &&
-        isOptionalNonNegativeNumber(data, 'deliveryCharges') &&
-        isValidLocation(data.pickupLocation) &&
-        isValidLocation(data.destinationLocation) &&
-        (
-          !('estimatedDeliveryTime' in data) ||
-          data.estimatedDeliveryTime == null ||
-          data.estimatedDeliveryTime is timestamp ||
-          isValidDateString(data.estimatedDeliveryTime)
-        ) &&
-        data.currentStatus in allowedShipmentStatuses() &&
-        isOptionalString(data, 'productName', 0, 200) &&
-        isOptionalNonNegativeNumber(data, 'quantity') &&
-        isOptionalString(data, 'unit', 0, 40) &&
-        isOptionalString(data, 'batchNumber', 0, 120) &&
-        isOptionalString(data, 'sourceName', 0, 160) &&
-        isOptionalString(data, 'destinationName', 0, 160) &&
-        isOptionalString(data, 'currentLocationLabel', 0, 200) &&
-        isOptionalString(data, 'latestUpdate', 0, 1000) &&
-        isOptionalString(data, 'assignedTransporterName', 0, 160) &&
-        isOptionalString(data, 'driverName', 0, 120) &&
-        (!('progressPercent' in data) || (data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100)) &&
-        isOptionalNonNegativeNumber(data, 'distanceKm') &&
-        (!('invoice' in data) || isValidShipmentInvoice(data.invoice)) &&
-        (!('waypoints' in data) || isValidList(data.waypoints, 50)) &&
-        (!('stages' in data) || isValidList(data.stages, 50)) &&
-        (!('disputeIds' in data) || isValidList(data.disputeIds, 50)) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        d.shipmentId == shipmentId &&
+        d.orderId is string &&
+        d.buyerBusinessId is string &&
+        d.supplierBusinessId is string &&
+        d.currentStatus in [
+          'preparing', 'assigned', 'picked_up', 'dispatched', 'in_transit',
+          'at_warehouse', 'verification_pending', 'delayed', 'delivered',
+          'completed', 'disputed', 'cancelled'
+        ] &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp &&
+        (!('deliveryCharges' in d) || d.deliveryCharges == null || (d.deliveryCharges is number && d.deliveryCharges >= 0)) &&
+        (!('quantity' in d) || d.quantity == null || (d.quantity is number && d.quantity >= 0)) &&
+        (!('progressPercent' in d) || (d.progressPercent is number && d.progressPercent >= 0 && d.progressPercent <= 100)) &&
+        (!('distanceKm' in d) || d.distanceKm == null || (d.distanceKm is number && d.distanceKm >= 0)) &&
+        (!('waypoints' in d) || (d.waypoints is list && d.waypoints.size() <= 50)) &&
+        (!('stages' in d) || (d.stages is list && d.stages.size() <= 50)) &&
+        (!('disputeIds' in d) || (d.disputeIds is list && d.disputeIds.size() <= 50)) &&
+        isValidSeedMeta(d);
+    }
+
+    function isValidShipment(d, shipmentId) {
+      return isValidShipmentCore(d, shipmentId) &&
+        isValidLocation(d.pickupLocation) &&
+        isValidLocation(d.destinationLocation) &&
+        (!('invoice' in d) || isValidShipmentInvoice(d.invoice));
+    }
+
+    function isValidShipmentUpdate(d, shipmentId) {
+      let changed = d.diff(resource.data).affectedKeys();
+      return isValidShipmentCore(d, shipmentId) &&
+        (!changed.hasAny(['pickupLocation']) || isValidLocation(d.pickupLocation)) &&
+        (!changed.hasAny(['destinationLocation']) || isValidLocation(d.destinationLocation)) &&
+        (!changed.hasAny(['invoice']) || !('invoice' in d) || isValidShipmentInvoice(d.invoice));
     }
 
     function isValidShipmentEvent(data, eventId) {
@@ -976,7 +935,7 @@ service cloud.firestore {
           'transporterId', 'businessId', 'transporterName', 'contactDetails',
           'vehicleInformation', 'transporterStatus', 'headquartersCity',
           'state', 'serviceAreas', 'description', 'completedTripsCount',
-          'createdAt', 'updatedAt'
+          'createdAt', 'updatedAt', 'isDemoSeed', 'seedBatchId'
         ]) &&
         data.transporterId == transporterId &&
         isValidString(data.businessId, 1, 128) &&
@@ -990,7 +949,8 @@ service cloud.firestore {
         isOptionalString(data, 'description', 0, 2000) &&
         isOptionalNonNegativeNumber(data, 'completedTripsCount') &&
         data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        data.updatedAt is timestamp &&
+        isValidSeedMeta(data);
     }
 
     function isValidNotification(data, notificationId) {
@@ -1003,7 +963,7 @@ service cloud.firestore {
           'notificationId', 'recipientUserId', 'recipientBusinessId',
           'senderUserId', 'senderBusinessId', 'notificationType', 'title',
           'message', 'relatedCollection', 'relatedDocumentId', 'isRead',
-          'severity', 'dedupKey', 'createdAt'
+          'severity', 'dedupKey', 'createdAt', 'isDemoSeed', 'seedBatchId'
         ]) &&
         data.notificationId == notificationId &&
         isValidString(data.recipientUserId, 1, 128) &&
@@ -1018,7 +978,8 @@ service cloud.firestore {
         data.isRead is bool &&
         (!('severity' in data) || data.severity in ['info', 'success', 'warning', 'error']) &&
         isOptionalString(data, 'dedupKey', 0, 140) &&
-        data.createdAt is timestamp;
+        data.createdAt is timestamp &&
+        isValidSeedMeta(data);
     }
 
     function isValidResolutionDetails(rd) {
@@ -1050,7 +1011,8 @@ service cloud.firestore {
           'description', 'evidenceDescription', 'externalEvidenceUrl',
           'expectedQuantity', 'actualQuantity', 'evidenceReferences',
           'disputeStatus', 'resolutionDetails', 'originalDispatchQuantity',
-          'originalInvoiceQuantity', 'unit', 'stageId', 'createdAt', 'updatedAt'
+          'originalInvoiceQuantity', 'unit', 'stageId', 'createdAt', 'updatedAt',
+          'isDemoSeed', 'seedBatchId'
         ]) &&
         data.disputeId == disputeId &&
         isValidString(data.orderId, 1, 128) &&
@@ -1072,7 +1034,8 @@ service cloud.firestore {
         isOptionalString(data, 'unit', 0, 40) &&
         isOptionalString(data, 'stageId', 0, 128) &&
         data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        data.updatedAt is timestamp &&
+        isValidSeedMeta(data);
     }
 
     function isValidDisputeStatusTransition(prevStatus, nextStatus) {
@@ -1140,6 +1103,7 @@ service cloud.firestore {
       allow read: if isOwner(uid);
 
       allow create: if isOwner(uid) &&
+        hasNoSeedMeta(request.resource.data) &&
         isValidUser(request.resource.data, uid) &&
         request.resource.data.accountStatus == 'active' &&
         request.resource.data.createdAt == request.time &&
@@ -1152,7 +1116,7 @@ service cloud.firestore {
 
       allow update: if isOwner(uid) &&
         isValidUser(request.resource.data, uid) &&
-        areImmutableFieldsUnchanged(['uid', 'email', 'createdAt']) &&
+        areImmutableFieldsUnchanged(['uid', 'email', 'createdAt', 'isDemoSeed', 'seedBatchId']) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'fullName', 'phone', 'activeBusinessId', 'activeRole',
           'accountStatus', 'updatedAt'
@@ -1183,6 +1147,7 @@ service cloud.firestore {
       allow read: if isAuthenticated();
 
       allow create: if isAuthenticated() &&
+        hasNoSeedMeta(request.resource.data) &&
         isValidBusiness(request.resource.data, businessId) &&
         request.resource.data.ownerUserId == request.auth.uid &&
         request.resource.data.businessStatus == 'active' &&
@@ -1196,7 +1161,8 @@ service cloud.firestore {
         ) &&
         isValidBusiness(request.resource.data, businessId) &&
         areImmutableFieldsUnchanged([
-          'businessId', 'ownerUserId', 'createdAt', 'businessStatus', 'roles'
+          'businessId', 'ownerUserId', 'createdAt', 'businessStatus', 'roles',
+          'isDemoSeed', 'seedBatchId'
         ]) &&
         request.resource.data.updatedAt == request.time;
 
@@ -1230,6 +1196,7 @@ service cloud.firestore {
       );
 
       allow create: if isAuthenticated() &&
+        hasNoSeedMeta(request.resource.data) &&
         isValidMembership(request.resource.data, membershipId) &&
         request.resource.data.joinedAt == request.time &&
         request.resource.data.updatedAt == request.time &&
@@ -1246,7 +1213,7 @@ service cloud.firestore {
       allow update: if isAuthenticated() &&
         hasBusinessPermission(resource.data.businessId, 'members:manage') &&
         isValidMembership(request.resource.data, membershipId) &&
-        areImmutableFieldsUnchanged(['membershipId', 'userId', 'businessId', 'joinedAt']) &&
+        areImmutableFieldsUnchanged(['membershipId', 'userId', 'businessId', 'joinedAt', 'isDemoSeed', 'seedBatchId']) &&
         request.resource.data.updatedAt == request.time &&
         // Non-owners cannot alter the business owner's membership or self-escalate.
         (
@@ -1277,6 +1244,7 @@ service cloud.firestore {
       allow read: if isAuthenticated();
 
       allow create: if hasBusinessPermission(request.resource.data.businessId, 'products:create') &&
+        hasNoSeedMeta(request.resource.data) &&
         request.resource.data.ownerId == request.auth.uid &&
         isValidProduct(request.resource.data, productId) &&
         request.resource.data.reservedQuantity == 0 &&
@@ -1286,7 +1254,7 @@ service cloud.firestore {
 
       allow update: if hasBusinessPermission(resource.data.businessId, 'products:update') &&
         isValidProduct(request.resource.data, productId) &&
-        areImmutableFieldsUnchanged(['productId', 'businessId', 'ownerId', 'createdAt']) &&
+        areImmutableFieldsUnchanged(['productId', 'businessId', 'ownerId', 'createdAt', 'isDemoSeed', 'seedBatchId']) &&
         request.resource.data.updatedAt == request.time;
 
       // Archive listings via listingStatus = 'archived' instead of hard delete.
@@ -1310,7 +1278,7 @@ service cloud.firestore {
       );
 
       allow create: if isAuthenticated() &&
-        isValidOrder(request.resource.data, orderId) &&
+        hasNoSeedMeta(request.resource.data) &&
         request.resource.data.createdAt == request.time &&
         request.resource.data.updatedAt == request.time &&
         (
@@ -1336,17 +1304,17 @@ service cloud.firestore {
             (!('confirmedSnapshot' in request.resource.data) || request.resource.data.confirmedSnapshot == null) &&
             (!('buyerConfirmed' in request.resource.data) || request.resource.data.buyerConfirmed == false)
           )
-        );
+        ) &&
+        isValidOrder(request.resource.data, orderId);
 
       allow update: if isAuthenticated() &&
         (
           hasActiveMembership(resource.data.buyerBusinessId) ||
           hasActiveMembership(resource.data.supplierBusinessId)
         ) &&
-        isValidOrder(request.resource.data, orderId) &&
         areImmutableFieldsUnchanged([
           'orderId', 'orderType', 'buyerBusinessId', 'supplierBusinessId',
-          'buyerUserId', 'productId', 'createdAt'
+          'buyerUserId', 'productId', 'createdAt', 'isDemoSeed', 'seedBatchId'
         ]) &&
         request.resource.data.updatedAt == request.time &&
         // Neither party may forge the counterparty's confirmation flag to true.
@@ -1382,7 +1350,8 @@ service cloud.firestore {
               'confirmedAt'
             ])
           )
-        );
+        ) &&
+        isValidOrderUpdate(request.resource.data, orderId);
 
       allow delete: if false;
     }
@@ -1395,13 +1364,14 @@ service cloud.firestore {
       allow read: if isAuthenticated();
 
       allow create: if hasBusinessPermission(request.resource.data.businessId, 'warehouses:manage') &&
+        hasNoSeedMeta(request.resource.data) &&
         isValidWarehouse(request.resource.data, warehouseId) &&
         request.resource.data.createdAt == request.time &&
         request.resource.data.updatedAt == request.time;
 
       allow update: if hasBusinessPermission(resource.data.businessId, 'warehouses:manage') &&
         isValidWarehouse(request.resource.data, warehouseId) &&
-        areImmutableFieldsUnchanged(['warehouseId', 'businessId', 'createdAt']) &&
+        areImmutableFieldsUnchanged(['warehouseId', 'businessId', 'createdAt', 'isDemoSeed', 'seedBatchId']) &&
         request.resource.data.updatedAt == request.time;
 
       allow delete: if false;
@@ -1416,12 +1386,13 @@ service cloud.firestore {
       allow read: if hasActiveMembership(resource.data.businessId);
 
       allow create: if hasBusinessPermission(request.resource.data.businessId, 'inventory:write') &&
+        hasNoSeedMeta(request.resource.data) &&
         isValidInventory(request.resource.data, inventoryId) &&
         request.resource.data.lastUpdatedAt == request.time;
 
       allow update: if hasBusinessPermission(resource.data.businessId, 'inventory:write') &&
         isValidInventory(request.resource.data, inventoryId) &&
-        areImmutableFieldsUnchanged(['inventoryId', 'businessId', 'warehouseId', 'productId']) &&
+        areImmutableFieldsUnchanged(['inventoryId', 'businessId', 'warehouseId', 'productId', 'isDemoSeed', 'seedBatchId']) &&
         request.resource.data.lastUpdatedAt == request.time;
 
       allow delete: if false;
@@ -1435,7 +1406,7 @@ service cloud.firestore {
       allow read: if isAuthenticated() && isShipmentParty(resource.data);
 
       allow create: if isAuthenticated() &&
-        isValidShipment(request.resource.data, shipmentId) &&
+        hasNoSeedMeta(request.resource.data) &&
         (
           hasBusinessPermission(request.resource.data.supplierBusinessId, 'shipments:create') ||
           hasBusinessPermission(request.resource.data.buyerBusinessId, 'shipments:create')
@@ -1444,15 +1415,17 @@ service cloud.firestore {
         get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.buyerBusinessId == request.resource.data.buyerBusinessId &&
         get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.supplierBusinessId == request.resource.data.supplierBusinessId &&
         request.resource.data.createdAt == request.time &&
-        request.resource.data.updatedAt == request.time;
+        request.resource.data.updatedAt == request.time &&
+        isValidShipment(request.resource.data, shipmentId);
 
       allow update: if isAuthenticated() &&
         isShipmentParty(resource.data) &&
-        isValidShipment(request.resource.data, shipmentId) &&
         areImmutableFieldsUnchanged([
-          'shipmentId', 'orderId', 'buyerBusinessId', 'supplierBusinessId', 'createdAt'
+          'shipmentId', 'orderId', 'buyerBusinessId', 'supplierBusinessId', 'createdAt',
+          'isDemoSeed', 'seedBatchId'
         ]) &&
-        request.resource.data.updatedAt == request.time;
+        request.resource.data.updatedAt == request.time &&
+        isValidShipmentUpdate(request.resource.data, shipmentId);
 
       allow delete: if false;
     }
@@ -1494,13 +1467,14 @@ service cloud.firestore {
       allow read: if isAuthenticated();
 
       allow create: if hasBusinessPermission(request.resource.data.businessId, 'transporters:manage') &&
+        hasNoSeedMeta(request.resource.data) &&
         isValidTransporter(request.resource.data, transporterId) &&
         request.resource.data.createdAt == request.time &&
         request.resource.data.updatedAt == request.time;
 
       allow update: if hasBusinessPermission(resource.data.businessId, 'transporters:manage') &&
         isValidTransporter(request.resource.data, transporterId) &&
-        areImmutableFieldsUnchanged(['transporterId', 'businessId', 'createdAt']) &&
+        areImmutableFieldsUnchanged(['transporterId', 'businessId', 'createdAt', 'isDemoSeed', 'seedBatchId']) &&
         request.resource.data.updatedAt == request.time;
 
       allow delete: if false;
@@ -1514,6 +1488,7 @@ service cloud.firestore {
       allow read: if isAuthenticated() && resource.data.recipientUserId == request.auth.uid;
 
       allow create: if isAuthenticated() &&
+        hasNoSeedMeta(request.resource.data) &&
         isValidNotification(request.resource.data, notificationId) &&
         request.resource.data.isRead == false &&
         request.resource.data.createdAt == request.time &&
@@ -1555,6 +1530,7 @@ service cloud.firestore {
       );
 
       allow create: if hasActiveMembership(request.resource.data.initiatedByBusinessId) &&
+        hasNoSeedMeta(request.resource.data) &&
         request.resource.data.initiatedByUserId == request.auth.uid &&
         request.resource.data.disputeStatus == 'open' &&
         (!('resolutionDetails' in request.resource.data) || request.resource.data.resolutionDetails == null) &&
@@ -1571,7 +1547,8 @@ service cloud.firestore {
         areImmutableFieldsUnchanged([
           'disputeId', 'orderId', 'shipmentId', 'initiatedByUserId',
           'initiatedByBusinessId', 'targetBusinessId', 'expectedQuantity',
-          'originalDispatchQuantity', 'originalInvoiceQuantity', 'createdAt'
+          'originalDispatchQuantity', 'originalInvoiceQuantity', 'createdAt',
+          'isDemoSeed', 'seedBatchId'
         ]) &&
         isValidDisputeStatusTransition(resource.data.disputeStatus, request.resource.data.disputeStatus) &&
         request.resource.data.updatedAt == request.time;
