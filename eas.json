@@ -11,12 +11,20 @@
     "preview": {
       "distribution": "internal",
       "credentialsSource": "local",
+      "env": {
+        "EXPO_PUBLIC_AI_API_URL": "https://supplysync-ai-backend-1k4y.onrender.com",
+        "EXPO_PUBLIC_AUTO_LOGIN": "true"
+      },
       "android": {
         "buildType": "apk"
       }
     },
     "production": {
       "credentialsSource": "local",
+      "env": {
+        "EXPO_PUBLIC_AI_API_URL": "https://supplysync-ai-backend-1k4y.onrender.com",
+        "EXPO_PUBLIC_AUTO_LOGIN": "true"
+      },
       "android": {
         "buildType": "app-bundle"
       }

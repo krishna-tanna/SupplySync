@@ -8,3 +8,6 @@ ai_backend/
 *.aab
 /ios
 /android
+.pytest_cache/
+.agents/
+.claude/

@@ -58,9 +58,9 @@ export const isFirebaseConfigured: boolean =
 
 export const AI_API_BASE_URL: string =
   process.env.EXPO_PUBLIC_AI_API_URL?.replace(/\/+$/, '') ||
-  'https://supplysync-ai-backend.onrender.com';
+  'https://supplysync-ai-backend-1k4y.onrender.com';
 
-export const RENDER_DEFAULT_AI_API_URL = 'https://supplysync-ai-backend.onrender.com';
+export const RENDER_DEFAULT_AI_API_URL = 'https://supplysync-ai-backend-1k4y.onrender.com';
 
 const AI_API_URL_STORAGE_KEY = '@supplysync_ai_api_url';
 let activeAiApiBaseUrl: string = AI_API_BASE_URL;

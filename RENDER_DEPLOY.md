@@ -56,6 +56,6 @@ git push origin main
 
 1. Open **SupplySync AI** on your Android phone → **AI Control Tower**.
 2. Tap the **Endpoint / Cloud icon** (or tap the status banner at the top).
-3. Paste your Render URL (e.g., `https://supplysync-ai-backend.onrender.com`) and tap **Save & Connect (Wake Render)**.
+3. Paste your Render URL (e.g., `https://supplysync-ai-backend-1k4y.onrender.com`) and tap **Save & Connect (Wake Render)**.
    - *Note:* Render's free tier spins down after 15 minutes of inactivity and takes ~30–45 seconds to wake up on the very first request. The app handles cold-start wake-up automatically!
 4. *(Optional for future APK builds)* Set `EXPO_PUBLIC_AI_API_URL=https://<your-service>.onrender.com` in `.env` so new builds default directly to your live Render URL.
